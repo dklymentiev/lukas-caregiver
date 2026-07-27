@@ -108,6 +108,10 @@ docs/             vision, spec, architecture, roadmap, API, testing, operations
 deploy/           reference compose files for a reverse-proxied deployment
 ```
 
+Two procedures sit in the root: [RELEASING.md](RELEASING.md) for cutting a release, and
+[DEPLOY.md](DEPLOY.md) for putting one on the machine a real person uses. The second exists
+because the user of this system cannot read an error message and will not report a fault.
+
 ## Evaluation
 
 Measurement lives in the repository, not in a slide. The labelled sets are published in
