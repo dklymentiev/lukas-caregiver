@@ -13,7 +13,7 @@ What this file does NOT cover, and where those criteria live instead:
   DE29                          -- the production recipient's own two devices. Verified
                                    by the caregiver on the day, not by a probe against
                                    staging.
-  DE36                          -- the existing 81 criteria checks, run by their own suite.
+  DE36                          -- the existing criteria checks, run by their own suite.
 
 Exit status is 1 if any criterion fails, so the nightly suite can gate on it.
 """
@@ -531,7 +531,7 @@ def main():
             "credential is still admitted" % (enroll.AUTH_FAIL_MAX * 2, fails, ev))
 
         skip("DE35", "a whole call end to end -- voice/tests/enroll_ws_probe.py")
-        skip("DE36", "the existing 81 criteria checks -- run-criteria-tests.sh")
+        skip("DE36", "the existing criteria checks -- run-criteria-tests.sh")
 
     finally:
         for f in made:

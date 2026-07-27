@@ -8,7 +8,10 @@
 services:
   control-plane:
     build: ./control-plane
-    container_name: lukas-cp
+    # WHY overridable: these names collide with an existing deployment using them on the
+    # same host. CP_CONTAINER / VOICE_CONTAINER are the same knobs the Makefile passes
+    # to the test suites, so one setting moves the stack and the suites together.
+    container_name: ${CP_CONTAINER:-lukas-cp}
     restart: unless-stopped
     env_file: ./control-plane/.env
     environment:
@@ -28,7 +31,7 @@ services:
 
   voice:
     build: ./voice
-    container_name: lukas-voice
+    container_name: ${VOICE_CONTAINER:-lukas-voice}
     restart: unless-stopped
     env_file: ./voice/.env
     environment:

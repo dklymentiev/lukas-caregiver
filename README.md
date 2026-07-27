@@ -118,7 +118,7 @@ the number improves, a label in a document cannot.
 |---|---|---|
 | Family alert | 26 labelled utterances, 12 alert / 14 quiet, negatives written before reading the detector | keyword list recall 0.250, precision 0.375 -> context judge recall 0.917, precision 1.000 |
 | Conversation quality | 41 scripted cycles played in as audio over degraded channels, judged afterward | 31 of 41 criteria met; 97 of 100 lines returned a transcript, 82 exact; latency p50 1.24 s, p95 1.99 s |
-| Language | recognition across six languages including a non-Latin script | CER 0.000-0.022 on the short-sample languages; in-language reply 11 of 12 |
+| Language | recognition across six languages including a non-Latin script; eight everyday situations in each of four of them | CER 0.004-0.022 on the eight-line languages; reply in the caller's language 29 of 32 |
 | Medication confirmation | three classes, five repeats of one scenario each | precision / recall / F1 = 1.0 on 15 observations (an indication, not a rate) |
 | Reliability | criteria suite across both services | 94 passing, 3 failing, 9 not automated |
 

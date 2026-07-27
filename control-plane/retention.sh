@@ -30,8 +30,8 @@ done
 
 # 1.0 legacy store (container `lukas`): the old code has no purge function, so clear
 # the verbatim text directly. Session/turn metadata (the usage counts) stay. The full
-# history may be preserved separately in an offline research archive,
-# which nothing here touches.
+# stores named here are the only place that history lives; there is no archive
+# outside them.
 if docker ps --format "{{.Names}}" | grep -qx lukas; then
   docker cp "$(cd "$(dirname "$0")" && pwd)/purge_1_0.py" lukas:/tmp/purge_1_0.py >/dev/null 2>&1
   LOG "lukas (1.0): $(docker exec -e LUKAS_RETENTION_DAYS="$DAYS" lukas python3 /tmp/purge_1_0.py 2>&1 | tail -1)"

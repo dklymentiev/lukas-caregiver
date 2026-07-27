@@ -19,7 +19,7 @@ help:
 	@echo "up               bring the stack up (build if needed)"
 	@echo "down             stop the stack"
 	@echo "logs             follow both services"
-	@echo "criteria         81-check criteria suite -- the fast gate, run this constantly"
+	@echo "criteria         the criteria suite -- the fast gate, run this constantly"
 	@echo "bench            41-cycle live benchmark -- real audio, real model, costs money"
 	@echo "alert-eval       family alert precision and recall against the labelled set"
 	@echo "lang-eval        recognition and reply language across four languages"

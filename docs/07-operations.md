@@ -47,7 +47,7 @@ Four jobs. They are ordinary cron entries; nothing in the product schedules itse
 |---|---|---|
 | `control-plane/send-digests.sh` | 01:00 | Builds and sends the daily digest per family. |
 | `control-plane/retention.sh` | 01:30 | Purges recorded speech past the retention window, and delivered messages past theirs. Reports both counts. |
-| `control-plane/run-criteria-tests.sh <container>` | 04:15 | The 81-check suite. |
+| `control-plane/run-criteria-tests.sh <container>` | 04:15 | The criteria suite. |
 | your backup script | 03:00 | Encrypted archive of all three stores. |
 
 **Write the logs somewhere the cron user can write.** This is not a hypothetical: these jobs

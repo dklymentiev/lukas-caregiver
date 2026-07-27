@@ -17,7 +17,7 @@ tests/                 the criteria suite
 retention.sh           purge recorded speech past the retention window
 send-digests.sh        build and send the daily digests
 export-recipient.sh    export everything held about one recipient
-run-criteria-tests.sh  the 81-check suite
+run-criteria-tests.sh  the criteria suite
 purge_1_0.py           one-time purge helper for a legacy 1.0 store
 ```
 

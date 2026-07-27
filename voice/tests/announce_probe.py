@@ -57,7 +57,7 @@ def main_():
     rec("AN3", not main.spoken_match(ANN, "Да, есть сообщение."),
         "saying a message EXISTS is not saying it")
 
-    rec("AN4", not main.spoken_match(ANN, "Нина просила передать, что она записалась к врачу"),
+    rec("AN4", not main.spoken_match(ANN, "Анна просила передать, что она записалась к врачу"),
         "a different message does not spend this one")
 
     rec("AN5", not main.spoken_match("привет", "привет"),

@@ -43,7 +43,7 @@ cp voice/.env.example voice/.env
 cp control-plane/.env.example control-plane/.env
 docker compose up -d --build
 
-make criteria     # 81-check criteria suite across both services
+make criteria     # the criteria suite across both services
 make bench        # 41-cycle live conversation benchmark (costs API usage)
 make alert-eval   # family-alert precision and recall
 ```
