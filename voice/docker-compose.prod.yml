@@ -1,0 +1,24 @@
+# Lukas 1.1 PROD (lukas.example.org). 1.1 build + shared lukas-cp control plane.
+# 1.0 container `lukas` left intact (unrouted) as insurance.
+services:
+  lukas-voice-prod:
+    build:
+      context: .
+      args:
+        APP_VERSION: v1.1.0-rc10
+        ENV_LABEL: prod
+    container_name: lukas-voice-prod
+    restart: unless-stopped
+    env_file: .env.prod
+    volumes:
+      - lukas-voice-prod-data:/data
+    ports:
+      - "127.0.0.1:8004:8001"
+    networks:
+      - default
+      - traefik-net
+volumes:
+  lukas-voice-prod-data:
+networks:
+  traefik-net:
+    external: true

@@ -1,0 +1,21 @@
+# lukas-cp -- Lukas control plane v0 (Etap 1, task #2751).
+# Internal only: reachable by name from containers on traefik-net (the shared
+# network lukas-voice-staging already sits on); host port 8030 for debugging.
+services:
+  lukas-cp:
+    build: .
+    container_name: lukas-cp
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - lukas-cp-data:/data
+    ports:
+      - "127.0.0.1:8030:8000"
+    networks:
+      - traefik-net
+volumes:
+  lukas-cp-data:
+networks:
+  traefik-net:
+    external: true

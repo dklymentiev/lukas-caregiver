@@ -1,0 +1,6 @@
+audio/
+degraded/
+noise/
+owner-raw/*.wav
+owner-raw/*.m4a
+__pycache__/

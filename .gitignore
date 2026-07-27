@@ -1,0 +1,36 @@
+__pycache__/
+*.pyc
+*.pyo
+*.swp
+*~
+.DS_Store
+
+# secrets -- never commit; .env.example documents every variable
+.env
+.env.*
+!.env.example
+
+# runtime data: databases, family stores, transcripts
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# logs
+*.log
+logs/
+
+# local scratch backups
+*.bak-*
+*.bak2-*
+*.bak_*
+backups/
+
+# tooling
+.tools/
+
+# stored benchmark runs: full conversation transcripts of scripted sessions.
+# Reproduce with `make bench`; runs are not published.
+voice/bench/results/
+voice/bench/results-*/
+voice/bench/owner-raw/

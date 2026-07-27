@@ -1,0 +1,63 @@
+# Lukas -- self-contained evaluation stack.
+#
+# Brings up both services on their own network with no external dependencies.
+# For a real deployment behind a reverse proxy with TLS, see deploy/ and
+# docs/07-operations.md. The microphone needs a secure context: localhost works
+# as-is, anything else needs HTTPS.
+
+services:
+  control-plane:
+    build: ./control-plane
+    container_name: lukas-cp
+    restart: unless-stopped
+    env_file: ./control-plane/.env
+    environment:
+      CP_DB_PATH: /data/cp.db
+      FAMILIES_DIR: /data/families
+    volumes:
+      - cp-data:/data
+    ports:
+      - "127.0.0.1:8030:8000"
+    networks:
+      - lukas
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  voice:
+    build: ./voice
+    container_name: lukas-voice
+    restart: unless-stopped
+    env_file: ./voice/.env
+    environment:
+      DB_PATH: /data/voice.db
+      VOICE_ACCESS_MODE: registry
+      # The registry and the memory store are both the control plane, and they must
+      # agree. Left unset, MESH_API_URL falls back to localhost inside the voice
+      # container, where nothing answers -- every memory load fails, nothing is ever
+      # saved, and the only sign of it is one line in the log. "Remembers across
+      # calls" is the first thing this product claims to do.
+      SN_CORE_API_URL: http://control-plane:8000
+      MESH_API_URL: http://control-plane:8000
+    volumes:
+      - voice-data:/data
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      - control-plane
+    networks:
+      - lukas
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8001/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  cp-data:
+  voice-data:
+
+networks:
+  lukas:

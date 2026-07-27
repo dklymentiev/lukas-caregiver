@@ -1,0 +1,52 @@
+Lukas -- a voice companion for older adults and the families who care for them.
+
+Copyright 2026 Dmytro Klymentiev and contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+
+---
+
+This product is not a medical device. It does not diagnose, triage, or explain
+medical terms, and it must not be relied upon as an emergency service. The
+family-alert path is measured and imperfect; see docs/06-testing-strategy.md.
+
+---
+
+Third-party components used at runtime, under their own licences:
+
+  FastAPI            MIT
+  Uvicorn            BSD-3-Clause
+  websockets         BSD-3-Clause
+  httpx              BSD-3-Clause
+  aiosqlite          MIT
+  python-multipart   Apache-2.0
+  itsdangerous       BSD-3-Clause
+
+  agent-memory       MIT   https://github.com/dklymentiev/agent-memory
+                     Built from source by control-plane/Dockerfile, pinned to a
+                     released tag. It is the per-family memory store: everything the
+                     assistant remembers about a person is held by it. It used to be
+                     copied in as an unpublished binary, so the image could not be
+                     rebuilt from this repository and the component had no licence
+                     entry -- both fixed by building it here.
+
+The speech, extraction and judge models are external services accessed over an
+API and are not distributed with this software. Their terms are the provider's.
+
+---
+
+The benchmark fixtures under voice/bench/ are scripted test material written
+for a synthetic profile. They are not recordings or transcripts of any real
+conversation. The scenarios are drawn from the domain the product serves --
+medication, appointments, aches, family contact -- so they resemble what a
+real caller would say. That resemblance is the point of a test set, not a
+disclosure about any individual.

@@ -1,0 +1,28 @@
+# Lukas 1.1 STAGING (lukas-voice fork of voice-service HEAD 9f558b5).
+# Standalone: its own network and its own data, so it cannot touch production.
+# Boot prerequisites (build session): revert en-US lock; provide .env
+# (copy GOOGLE_API_KEY etc. from prod lukas, set DB_PATH/MESH_* or stub);
+# control-plane endpoints (persona/mail/events) arrive with week-2 sprint.
+services:
+  lukas-voice:
+    build:
+      context: .
+      args:
+        APP_VERSION: v1.1.0-staging
+        ENV_LABEL: staging
+    container_name: lukas-voice-staging
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - lukas-voice-data:/data
+    ports:
+      - "127.0.0.1:8002:8001"
+    networks:
+      - default
+      - traefik-net
+volumes:
+  lukas-voice-data:
+
+networks:
+  traefik-net:
+    external: true

@@ -1,0 +1,15 @@
+# One line ending across the tree.
+#
+# Two files arrived from a Windows editor with CRLF while everything around them was
+# LF. An edit to either one silently rewrote every line, so a three-line change showed
+# up as a two-thousand-line diff and hid what actually changed. Normalising is the
+# cheap half; declaring it so it cannot happen again is the half that lasts.
+
+* text=auto eol=lf
+
+# Binary, so git does not touch them at all.
+*.png binary
+*.jpg binary
+*.ico binary
+*.wav binary
+*.mp3 binary

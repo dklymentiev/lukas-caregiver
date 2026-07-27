@@ -1,0 +1,169 @@
+# Lukas
+
+A voice companion for older adults who cannot use a screen, and a loop that keeps their family
+informed.
+
+One button in the middle of the page. She presses it and talks, in her own language, which a
+caregiver sets for her. There is no menu to navigate, no app to install, and no new device to buy.
+That is what makes it usable for a blind or low-vision user, where a standard phone assistant is
+not.
+
+Self-hosted and open source. The only running cost is the underlying voice-model usage.
+
+---
+
+## What it does
+
+**For the older adult**
+
+- Talks in her own language; the caregiver picks it, the companion keeps to it.
+- Understands what she ASKS FOR in her own language too -- deleting a conversation, saying yes or
+  no, signing out, asking for something to be repeated, turning interpreting on. This used to be
+  Russian and Ukrainian only, because it ran on word lists, and a word list does not scale to the
+  next fifty languages. It is now a classification the companion makes for every other language,
+  which costs those callers a fraction of a second per turn; Russian and Ukrainian still answer
+  from the lists and wait for nothing.
+- Remembers across calls as a few typed facts, not a transcript. An acute complaint is returned to
+  once on the next call; a chronic condition is kept as context and not re-asked.
+- Lists her conversations out loud, numbered, and deletes any of them when she says the number as
+  a word. The deletion clears every store, and the number is retired rather than reused.
+- Interprets between her language and another.
+- Carries a message to her family, or asks a family member to call her.
+- Says out loud what it cannot do: no internet, no news, no weather, no phone calls, no explaining
+  medical terms.
+
+**For the family**
+
+- A daily email digest.
+- An alert when a conversation signals an emergency, quoting what she said, with the time.
+- A panel showing her conversations.
+- A one-time setup link to enrol her phone, issued from the panel; and an email if an enrolled
+  device later calls from somewhere it has never called from before.
+
+## What it deliberately is not
+
+- **There is no telephone leg.** It runs in a browser. There is no number to call it, it cannot
+  call out, and there is no keypad fallback.
+- No scheduled or outbound calls. Every conversation starts with her.
+- No calendar, EMR/FHIR, or pharmacy integration.
+- Not a medical device. It does not diagnose, and it will not explain a medical term.
+
+## Architecture in one paragraph
+
+Three parts. The **voice service** holds the live audio session with the speech model. The
+**control plane** — our code — owns the decisions we do not want a language model making: who is
+calling, which devices may call, what is remembered, when the digest goes out, when the family
+is alerted, and deletion. The **memory store** keeps one SQLite file per family, so erasing a
+family is deleting a file.
+
+A persuasive sentence spoken into the microphone cannot grant access, raise an alert, or delete
+anything. Two things make that true rather than one: the conversation model has no tool that does
+any of those, and nothing spoken takes part in deciding who is calling. A device is admitted by a
+credential the server issued and the page cannot read, put there when a caregiver opened a
+one-time setup link on it. An earlier version did accept a spoken phrase, and matched it badly
+enough that a long list of ordinary words was accepted as anybody; that is why the sentence above
+is now about the whole path and not only about the model. See [SECURITY.md](SECURITY.md) for what
+holds, and for the limitations that remain.
+
+See [docs/03-architecture.md](docs/03-architecture.md).
+
+## Quick start
+
+Requires Docker, Docker Compose, and a Google Gemini API key with access to the native-audio
+model.
+
+```bash
+git clone <this repo> lukas && cd lukas
+
+cp voice/.env.example voice/.env
+cp control-plane/.env.example control-plane/.env
+# edit both: at minimum GOOGLE_API_KEY, LUKAS_ADMIN_TOKEN, ADMIN_SESSION_SECRET
+
+docker compose up -d --build
+```
+
+Then open `http://localhost:8001/` for the companion and `http://localhost:8030/admin` for the
+caregiver panel.
+
+The control-plane image compiles the per-family memory store from source as part of its build,
+from a pinned upstream tag, so a clean clone builds without any artefact you have to be given.
+The build needs network access for that one fetch.
+
+The microphone requires a secure context: `localhost` works as-is, any other host needs HTTPS.
+See [docs/07-operations.md](docs/07-operations.md) for a real deployment.
+
+## Repository layout
+
+```
+voice/            conversation service -- live audio session, browser front end
+  backend/        FastAPI app, websocket transport, session and turn handling
+  frontend/       the one-button page
+  bench/          evaluation harness: cycles, runner, scorer, judge
+  bench/evalsets/ the labelled sets the metrics are scored against
+  tests/          probes and smoke tests
+control-plane/    identity, device trust, memory, digests, alerts, deletion
+  personas/       system prompt, split into core and body
+  tests/          criteria suite (device credential, route guard, privacy criteria)
+docs/             vision, spec, architecture, roadmap, API, testing, operations
+deploy/           reference compose files for a reverse-proxied deployment
+```
+
+## Evaluation
+
+Measurement lives in the repository, not in a slide. The labelled sets are published in
+`voice/bench/evalsets/` on purpose: a label kept inside a scoring script can be quietly bent until
+the number improves, a label in a document cannot.
+
+| What | How | Result on the reference run |
+|---|---|---|
+| Family alert | 26 labelled utterances, 12 alert / 14 quiet, negatives written before reading the detector | keyword list recall 0.250, precision 0.375 -> context judge recall 0.917, precision 1.000 |
+| Conversation quality | 41 scripted cycles played in as audio over degraded channels, judged afterward | 31 of 41 criteria met; 97 of 100 lines returned a transcript, 82 exact; latency p50 1.24 s, p95 1.99 s |
+| Language | recognition across six languages including a non-Latin script | CER 0.000-0.022 on the short-sample languages; in-language reply 11 of 12 |
+| Medication confirmation | three classes, five repeats of one scenario each | precision / recall / F1 = 1.0 on 15 observations (an indication, not a rate) |
+| Reliability | criteria suite across both services | 94 passing, 3 failing, 9 not automated |
+
+The three failures are real and named in [docs/06-testing-strategy.md](docs/06-testing-strategy.md):
+a typed fact is not mirrored with its session tag, and the two deletion checks that depend on that
+tag. They fail identically on the previous build, so they are a standing defect rather than a
+regression, and they are listed here rather than rounded away.
+
+Reproduce with `make bench` and `make criteria`. Numbers move between runs where a model is the
+judge; the harness stores every run locally so a figure can be re-derived without replaying the
+audio. Stored runs are **not** published: they are full transcripts of scripted sessions, and a
+reader cannot tell scripted material from a real conversation by looking at it. Run the harness
+and you get your own. See [docs/06-testing-strategy.md](docs/06-testing-strategy.md).
+
+## Privacy posture
+
+- No audio is written to disk anywhere in either service.
+- Recorded speech is kept for `LUKAS_RETENTION_DAYS` (default 30) and then purged by a scheduled
+  job. Extracted facts last until the user deletes them. The audit log records that an action
+  happened and to whom, never what was said, so nothing in it outlives that window by carrying
+  her words.
+- "Do not remember this" is honored at write time, deterministically, in both services: the voice
+  service never builds the entry, and the control plane drops it before writing, so the guarantee
+  belongs to the store rather than to the order the services happen to be called in.
+- One database file per family. Erasure unlinks the file, its `-wal` and its `-shm`.
+- Export is one command.
+- Encrypted backups persist for their own rotation window; erasure from the live system is not
+  erasure from a backup that has not yet aged out. Say so to your users.
+
+See [SECURITY.md](SECURITY.md) and [docs/07-operations.md](docs/07-operations.md).
+
+## Cost
+
+There is no licence fee and no per-seat charge. The cost of running it for one family is the voice
+model's usage, billed by the minute of conversation. In the reference deployment one older adult
+held about 202 minutes of conversation over roughly three months, recorded at **$2.58** total —
+under a dollar a month at the rates the code applies. A daily habitual user costs more, and still
+lands well under one paid caregiver-hour.
+
+## Status
+
+Version 1.1. Running in a real home since 30 March 2026 with one older adult, on her own phone,
+which she operates herself. This is a small deployment and the documentation says so wherever a
+number depends on it. The roadmap is in [docs/04-roadmap.md](docs/04-roadmap.md).
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE).

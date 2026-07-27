@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Dmytro Klymentiev and contributors
+
+# Lukas voice service behind Traefik.
+#
+# The microphone needs a secure context, so this has to be HTTPS -- a plain http
+# host will simply not be offered a microphone by the browser, with no error a
+# caregiver could act on. localhost is the one exception, which is why the
+# evaluation stack in ../docker-compose.yml works without any of this.
+#
+# LUKAS_DOMAIN comes from the .env beside this file, the same one that configures
+# the container.
+services:
+  voice:
+    build: ../voice
+    container_name: lukas-voice
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Both of these point at the control plane, and they must agree. They are the
+      # registry and the memory store, and pointing them at different control planes
+      # sends a person's profile and health facts somewhere other than their family.
+      SN_CORE_API_URL: http://lukas-cp:8000
+      MESH_API_URL: http://lukas-cp:8000
+    volumes:
+      - lukas-voice-data:/data
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.lukasvoice.rule=Host(`${LUKAS_DOMAIN}`)"
+      - "traefik.http.routers.lukasvoice.entrypoints=websecure"
+      - "traefik.http.routers.lukasvoice.tls=true"
+      - "traefik.http.routers.lukasvoice.service=lukasvoice"
+      - "traefik.http.services.lukasvoice.loadbalancer.server.port=8001"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8001/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  lukas-voice-data:
+
+networks:
+  traefik-net:
+    external: true
