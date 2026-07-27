@@ -56,6 +56,15 @@ DROP_RATE = 0.06
 JITTER_MS = 220
 
 
+# The credential goes in the same cookie a browser sends. Without it a build that
+# requires enrollment refuses the socket and every cycle scores as silence.
+DEVICE_SECRET = os.environ.get("BENCH_DEVICE_SECRET", "").strip()
+
+
+def ws_headers():
+    return {"Cookie": "lukas_device=%s" % DEVICE_SECRET} if DEVICE_SECRET else {}
+
+
 def profile_for(cycle_id):
     if cycle_id in PROFILE:
         return PROFILE[cycle_id]
@@ -366,7 +375,7 @@ async def run_cycle(cyc, run_idx, seed):
 
 async def _play(cyc, events, sent, t0, seed, rng_state):
     profile = profile_for(cyc["id"])
-    async with websockets.connect(WS_URL, max_size=None, open_timeout=20) as ws:
+    async with websockets.connect(WS_URL, max_size=None, open_timeout=20, additional_headers=ws_headers()) as ws:
         await ws.send(json.dumps({
             "uid": BENCH_UID, "voice": "Aoede",
             "local_time": time.strftime("%Y-%m-%d %H:%M"), "timezone": TZ,

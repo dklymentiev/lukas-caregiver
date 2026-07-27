@@ -31,6 +31,10 @@ backups/
 
 # stored benchmark runs: full conversation transcripts of scripted sessions.
 # Reproduce with `make bench`; runs are not published.
+# synthesized test speech: 15 MB of scripted lines, reproducible with gen_audio.py
+voice/bench/audio/
+voice/bench/noise/
+voice/bench/degraded/
 voice/bench/results/
 voice/bench/results-*/
 voice/bench/owner-raw/

@@ -60,6 +60,15 @@ LANG_CODE = {"Ukrainian": "uk", "Spanish": "es", "German": "de", "Japanese": "ja
 SILENCE = base64.b64encode(b"\x00" * int(OUT_RATE * 2 * CHUNK_MS / 1000)).decode()
 
 
+# The credential goes in the same cookie a browser sends. Without it a build that
+# requires enrollment refuses the socket and every cycle scores as silence.
+DEVICE_SECRET = os.environ.get("BENCH_DEVICE_SECRET", "").strip()
+
+
+def ws_headers():
+    return {"Cookie": "lukas_device=%s" % DEVICE_SECRET} if DEVICE_SECRET else {}
+
+
 def api_key():
     k = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
     if k:
@@ -247,7 +256,7 @@ async def collect_live(ws, stop_after_silence, hard_cap, await_turn=True):
 
 
 async def play_line(pcm):
-    async with websockets.connect(WS_URL, max_size=None, open_timeout=20) as ws:
+    async with websockets.connect(WS_URL, max_size=None, open_timeout=20, additional_headers=ws_headers()) as ws:
         await ws.send(json.dumps({"uid": BENCH_UID, "voice": "Aoede",
                                   "local_time": time.strftime("%Y-%m-%d %H:%M"), "timezone": TZ,
                                   "ua": "lang-eval", "sw": 0, "sh": 0}))
