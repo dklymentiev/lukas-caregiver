@@ -32,8 +32,38 @@ import websockets
 
 try:  # started as backend.main in the container, as main.py by the probes
     from backend import camera as cameramod
+    from backend import faults as faultsmod
 except ImportError:
     import camera as cameramod
+    import faults as faultsmod
+
+
+async def _ops_send(subject, body):
+    """Hand a fault report to the control plane, which owns the mail credentials."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            await c.post(f"{CORE_API_URL}/api/ops/notify",
+                         json={"subject": subject, "body": body}, headers=_cp_headers())
+    except Exception as e:
+        print(f"[faults] could not report: {type(e).__name__}: {e}")
+
+
+def report_fault(category, detail):
+    """Fire and forget. A fault report must never be able to break a call."""
+    try:
+        faultsmod.report(category, detail, _ops_send)
+    except Exception as e:
+        print(f"[faults] report failed: {type(e).__name__}: {e}")
+
+
+def log_fault(category, message):
+    """Print it and report it in one breath.
+
+    Every one of these lines existed already and was read by nobody. The point is not
+    more logging; it is that a failure now has to travel somewhere a person will see it.
+    """
+    print(message)
+    report_fault(category, message)
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
@@ -711,7 +741,7 @@ async def get_user_memory(uid: str) -> dict:
         memory = json.loads(resp.json().get("content", "") or "{}")
         return migrate_memory_format(memory)
     except Exception as e:
-        print(f"[Memory] Mesh load FAILED for {uid[:8]} ({MESH_API_URL}): {type(e).__name__}: {e}"
+        log_fault("memory could not be read or written", f"[Memory] Mesh load FAILED for {uid[:8]} ({MESH_API_URL}): {type(e).__name__}: {e}"
               f" -- running without memory this call, and NOT saving over it", flush=True)
         return {"profile": {}, "queue": [], "_load_failed": True}
 
@@ -738,7 +768,7 @@ async def save_user_memory(uid: str, memory: dict):
                                     json=payload, headers=_mesh_headers())
         resp.raise_for_status()
     except Exception as e:
-        print(f"[Memory] Mesh save failed for {uid[:8]} ({MESH_API_URL}): {type(e).__name__}: {e}")
+        log_fault("memory could not be read or written", f"[Memory] Mesh save failed for {uid[:8]} ({MESH_API_URL}): {type(e).__name__}: {e}")
 
 
 
@@ -1106,7 +1136,7 @@ async def extract_memory_from_session(uid: str, thinking_texts: list, transcript
                 try:
                     await create_capability_request(uid, cr_text, ctx_lines)
                 except Exception as e:
-                    print(f"[Memory] capability_request delivery failed: {e}")
+                    log_fault("memory could not be read or written", f"[Memory] capability_request delivery failed: {e}")
 
             # Also update user name if extracted
             if updates.get("name"):
@@ -1125,7 +1155,7 @@ async def extract_memory_from_session(uid: str, thinking_texts: list, transcript
 
             print(f"[Memory] Updated for {uid}: profile={list(updates.keys())}, +{len(new_entries)} entries, summary={bool(summary)}")
     except Exception as e:
-        print(f"[Memory] Extraction failed: {e}")
+        log_fault("memory could not be read or written", f"[Memory] Extraction failed: {e}")
 
 
 # --- Session ---
@@ -1233,7 +1263,7 @@ async def purge_old_transcripts(days: int = 0) -> dict:
                 if _uid in transcript_window:
                     transcript_window[_uid] = kept
     except Exception as e:
-        print(f"[retention] transcript files failed: {type(e).__name__}: {e}")
+        log_fault("retention job failed", f"[retention] transcript files failed: {type(e).__name__}: {e}")
     out = {"days": d, "logs_deleted": removed, "logs_blanked": blanked, "window_entries": trimmed}
     print(f"[retention] {json.dumps(out)}", flush=True)
     return out
@@ -1606,7 +1636,7 @@ async def delete_conversation(uid: str, session_id: str) -> bool:
     try:
         await _revert_profile_delta(uid, json.loads(_delta_raw) if _delta_raw else {})
     except Exception as e:
-        print(f"[delete] profile revert failed for {uid[:8]}: {type(e).__name__}: {e}")
+        log_fault("deletion did not complete", f"[delete] profile revert failed for {uid[:8]}: {type(e).__name__}: {e}")
         return False
 
     # Rolling transcript file: its entries carry timestamps, not session ids, so the
@@ -1623,7 +1653,7 @@ async def delete_conversation(uid: str, session_id: str) -> bool:
             with open(TRANSCRIPT_DIR / f"{uid}.json", "w") as f:
                 json.dump(kept[-500:], f)
     except Exception as e:
-        print(f"[delete] transcript window cleanup failed for {uid[:8]}: {type(e).__name__}: {e}")
+        log_fault("deletion did not complete", f"[delete] transcript window cleanup failed for {uid[:8]}: {type(e).__name__}: {e}")
         return False
 
     try:
@@ -1635,7 +1665,7 @@ async def delete_conversation(uid: str, session_id: str) -> bool:
             return False
         print(f"[delete] conversation {session_id[:8]} purged: {r.json()}")
     except Exception as e:
-        print(f"[delete] cp call failed: {type(e).__name__}: {e}")
+        log_fault("deletion did not complete", f"[delete] cp call failed: {type(e).__name__}: {e}")
         return False
     return True
 
@@ -1700,7 +1730,7 @@ async def _fetch_persona_core(slug: str):
         team = _extract_md_section(_bmd, "# Team")[:2000]   # colleague roster (delegate by name)
         return (core, pinned, team)
     except Exception as _e:
-        print(f"[persona] core fetch failed for {slug}: {_e}")
+        log_fault("the persona could not be fetched", f"[persona] core fetch failed for {slug}: {_e}")
         return ('', '', '')
 
 
@@ -2249,7 +2279,7 @@ async def cp_enroll_device(token: str, label: str = "", country: str = "", regio
         if r.status_code == 200:
             return r.json()
     except Exception as e:
-        print(f"[enroll] failed: {type(e).__name__}: {e}")
+        log_fault("enrolment failed", f"[enroll] failed: {type(e).__name__}: {e}")
     return None
 
 
@@ -2267,7 +2297,7 @@ async def cp_resolve_device(secret: str, source: str = ""):
             if d.get("found"):
                 return d.get("person")
     except Exception as e:
-        print(f"[device] resolve failed: {type(e).__name__}: {e}")
+        log_fault("device identity call failed", f"[device] resolve failed: {type(e).__name__}: {e}")
     return None
 
 
@@ -2278,7 +2308,7 @@ async def cp_rotate_device(secret: str):
         if r.status_code == 200 and r.json().get("rotated"):
             return r.json().get("secret")
     except Exception as e:
-        print(f"[device] rotate failed: {type(e).__name__}: {e}")
+        log_fault("device identity call failed", f"[device] rotate failed: {type(e).__name__}: {e}")
     return None
 
 
@@ -2292,7 +2322,7 @@ async def cp_migrate_device(fingerprint: str):
         if r.status_code == 200:
             return r.json()
     except Exception as e:
-        print(f"[device] migrate failed: {type(e).__name__}: {e}")
+        log_fault("device identity call failed", f"[device] migrate failed: {type(e).__name__}: {e}")
     return None
 
 
@@ -2302,7 +2332,7 @@ async def cp_logout_device(secret: str):
             r = await c.post(f"{CORE_API_URL}/api/devices/logout", json={"secret": secret}, headers=_cp_headers())
         return r.status_code == 200 and r.json().get("logged_out") is True
     except Exception as e:
-        print(f"[device] logout failed: {type(e).__name__}: {e}")
+        log_fault("device identity call failed", f"[device] logout failed: {type(e).__name__}: {e}")
     return False
 
 
@@ -2326,7 +2356,7 @@ async def resolve_auth_identity(remote_user: str) -> dict | None:
                         "role": d.get("role"), "is_owner": d.get("is_owner"),
                         "email": (d.get("email") or "").strip()}
     except Exception as e:
-        print(f"[auth] resolve failed: {e}")
+        log_fault("identity resolution failed", f"[auth] resolve failed: {e}")
     return None
 
 
@@ -3147,6 +3177,10 @@ async def websocket_endpoint(client_ws: WebSocket):
                 # Any such path would be reachable by a stranger, and the person receiving
                 # that notification would be a stranger's target.
                 print("[WS] unenrolled device; refusing")
+                report_fault("a device was refused",
+                             "uid %s from %s was told this device is not set up. If this is the "
+                             "person this is built for, she cannot see the message and cannot "
+                             "report it." % (uid[:8] if uid else "?", _client_source(client_ws)))
                 try:
                     await client_ws.send_json({"type": "unenrolled", "text": UNENROLLED_MESSAGE})
                 except Exception:
@@ -4846,6 +4880,9 @@ async def websocket_endpoint(client_ws: WebSocket):
                                           "with it and ask her to try again; do not guess.")
                             except asyncio.TimeoutError:
                                 _cam.close()
+                                report_fault("a camera picture never arrived",
+                                             "session %s asked her phone for a picture and nothing "
+                                             "came back within the timeout." % session_id[:8])
                                 result = ("No picture came back from her phone. Say so in one short "
                                           "line and ask whether she wants to try again. Do not "
                                           "describe anything: you have not seen it.")

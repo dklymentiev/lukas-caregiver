@@ -207,6 +207,38 @@ def _send_email(to, subject, body):
         return False
 
 
+_OPS_LAST = {}      # subject -> (when it last went out, how many were swallowed since)
+_OPS_WINDOW_S = 300
+
+
+@router.post("/api/ops/notify")
+async def ops_notify(request: Request):
+    """Operational notice from a service: she connected, or something failed.
+
+    Not a caregiver-facing feature and deliberately not in the panel: this is for whoever
+    keeps the thing running. Silence is the failure mode being fixed here, so the address
+    is configuration (LUKAS_OPS_EMAIL) and an unset address simply means nobody asked to
+    be told.
+    """
+    import time as _t
+    to = os.environ.get("LUKAS_OPS_EMAIL", "").strip()
+    if not to:
+        return {"sent": False, "reason": "no LUKAS_OPS_EMAIL configured"}
+    b = await request.json()
+    subject = (b.get("subject") or "Lukas").strip()[:120]
+    body = (b.get("body") or "").strip()[:4000]
+    now = _t.time()
+    last, swallowed = _OPS_LAST.get(subject, (0.0, 0))
+    if now - last < _OPS_WINDOW_S:
+        _OPS_LAST[subject] = (last, swallowed + 1)
+        return {"sent": False, "reason": "rate limited", "swallowed": swallowed + 1}
+    if swallowed:
+        body += "\n\n(%d more of these were swallowed in the last %d minutes.)" % (
+            swallowed, _OPS_WINDOW_S // 60)
+    _OPS_LAST[subject] = (now, 0)
+    return {"sent": _send_email(to, subject, body)}
+
+
 def _send_invite_email(to, link):
     return _send_email(to, "You have been invited to care for a family member on Lukas",
                        "Hello,\n\nYou have been invited to help care for a family member using "

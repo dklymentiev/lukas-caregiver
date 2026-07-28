@@ -105,6 +105,7 @@ ROUTE_CLASS = {
     ("GET", "/admin/api/sessions/{sid}/turns"): PANEL,
 
     # --- service (the voice service) ------------------------------------------
+    ("POST", "/api/ops/notify"): SERVICE,   # a service telling its operator something broke
     ("GET", "/api/agents/{slug}"): SERVICE,
     ("GET", "/api/users/resolve-identity"): SERVICE,
     ("POST", "/api/voice/resolve-device"): SERVICE,
