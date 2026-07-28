@@ -302,6 +302,8 @@ function connect() {
         }
       } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("access granted (deterministic)");
+    } else if (msg.type === "camera_request") {
+      takeCameraBurst();
     } else if (msg.type === "unenrolled") {
       // Not a connection fault: this device simply has no credential yet. Stop, say why,
       // and do not retry -- retrying cannot produce an identity, it only hides the reason.
@@ -484,8 +486,75 @@ orb.onclick = function() {
   if (active) stop(); else start();
 };
 
+// --- Camera: a short burst on request, then the camera goes away -------------
+// The page never decides to look. It photographs only when the service asks, which
+// happens only when the model decided she asked it to.
+var camStream = null;
+
+function stopCamera() {
+  if (camStream) {
+    try { camStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    camStream = null;
+  }
+}
+
+function frameToJpeg(video) {
+  var LONG_EDGE = 1024;                      // a price tag is legible at this size
+  var w = video.videoWidth, h = video.videoHeight;
+  if (!w || !h) return null;
+  var scale = Math.min(1, LONG_EDGE / Math.max(w, h));
+  var c = document.createElement("canvas");
+  c.width = Math.round(w * scale);
+  c.height = Math.round(h * scale);
+  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  var url = c.toDataURL("image/jpeg", 0.6);  // about 100 KB, small enough to stream
+  return url.slice(url.indexOf(",") + 1);
+}
+
+function takeCameraBurst() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    try { ws.send(JSON.stringify({ type: "camera_denied", reason: "unsupported" })); } catch (e) {}
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
+    .then(function (stream) {
+      camStream = stream;
+      var v = document.createElement("video");
+      v.setAttribute("playsinline", "");
+      v.muted = true;
+      v.srcObject = stream;
+      return v.play().then(function () { return v; });
+    })
+    .then(function (v) {
+      var shots = 0;
+      // Three frames about 700 ms apart: enough spread for focus to settle and for a
+      // shaking hand to land one usable picture, short enough that she is still holding
+      // the phone where she meant to.
+      var timer = setInterval(function () {
+        var b64 = frameToJpeg(v);
+        if (b64) {
+          try { ws.send(JSON.stringify({ type: "image_chunk", image: b64 })); } catch (e) {}
+          shots++;
+        }
+        if (shots >= 3) {
+          clearInterval(timer);
+          stopCamera();
+          try { ws.send(JSON.stringify({ type: "camera_done" })); } catch (e) {}
+          if (typeof addDbgEvent === "function") addDbgEvent("camera: burst sent, camera released");
+        }
+      }, 700);
+    })
+    .catch(function (err) {
+      stopCamera();
+      // Not a retry: a refused permission cannot be argued with, and an unexplained
+      // loop is exactly what made an unenrolled device look like a broken service.
+      try { ws.send(JSON.stringify({ type: "camera_denied", reason: String(err && err.name || err) })); } catch (e) {}
+      if (typeof addDbgEvent === "function") addDbgEvent("camera denied: " + (err && err.name));
+    });
+}
+
 // Auto-stop on background
-document.addEventListener("visibilitychange", function() { if (document.hidden && active) stop(); });
+document.addEventListener("visibilitychange", function() { if (document.hidden) { stopCamera(); if (active) stop(); } });
 
 // --- Voice audition picker ---
 // Pick a voice + (optionally) a model and hit Test: it reconnects with that

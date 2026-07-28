@@ -29,6 +29,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import websockets
+
+import camera as cameramod
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
@@ -3560,6 +3562,22 @@ async def websocket_endpoint(client_ws: WebSocket):
                     ),
                     "parameters": {"type": "object", "properties": {}}
                 }, {
+                    "name": "look_through_camera",
+                    "description": (
+                        "Look through the phone camera when the caller asks you to see, look "
+                        "at, or read something in front of them, in any language: 'посмотри', "
+                        "'что тут написано', 'прочитай', 'look at this', 'read this'. Say ONE "
+                        "short line first, telling them to point the phone at it and hold "
+                        "still, THEN call this. A few pictures arrive immediately after. Read "
+                        "any text out VERBATIM first, then describe only what matters. If the "
+                        "picture is unusable, say what is wrong in one short line, too close, "
+                        "too dark, only the edge of it, hold still, and ask them to try again. "
+                        "Never guess at half a word: a wrong expiry date said confidently is "
+                        "worse than no answer. You may read what a medicine box says, but you "
+                        "still do not explain what the medicine is for or what dose to take."
+                    ),
+                    "parameters": {"type": "object", "properties": {}}
+                }, {
                     "name": "end_call",
                     "description": (
                         "Hang up and end the call. Call this ONLY when the conversation "
@@ -3796,6 +3814,7 @@ async def websocket_endpoint(client_ws: WebSocket):
         _checked_in = [False]  # idle watchdog already asked "anything else?"
         _my_sent_ids = set()  # bus ids of messages THIS agent originated (so the relay
                               # watcher does not announce the agent's own delegations)
+        _cam = cameramod.CameraTurn()  # bounded here, never trusted to the page
         _tool_called_turn = [False]  # did a real toolCall happen this model turn?
         _pending_del = {}    # conversation awaiting her spoken confirmation before deletion
         _last_listed = []    # the conversations just read out ("delete the second one")
@@ -4190,6 +4209,27 @@ async def websocket_endpoint(client_ws: WebSocket):
                             }
                         }
                         await _gsend(msg, "audio")
+                    elif data.get("type") == "image_chunk":
+                        # The bytes go straight into the live session and are dropped.
+                        # Nothing here writes them anywhere, by design.
+                        ok, why = _cam.accept(len(data.get("image") or ""))
+                        if not ok:
+                            print(f"[camera] frame refused: {why}")
+                            continue
+                        await _gsend({"realtime_input": {"video": {
+                            "data": data["image"], "mime_type": "image/jpeg"}}}, "image")
+                    elif data.get("type") == "camera_done":
+                        _cam.close()
+                        print(f"[camera] burst complete, {_cam.total} frames this session")
+                    elif data.get("type") == "camera_denied":
+                        _cam.close()
+                        print("[camera] the browser refused the camera")
+                        await _gsend({"client_content": {"turns": [{"role": "user", "parts": [{"text": (
+                            "[SYSTEM NOTE, do not read aloud verbatim: the camera could not be opened, "
+                            "the browser did not allow it. In ONE short line, in the caller language, "
+                            "say you cannot see anything because the camera is not allowed on this phone "
+                            "and that whoever set the phone up has to allow it once. Then carry on "
+                            "normally. Do not offer to try again.]")}]}], "turn_complete": True}}, "camera_denied")
                     elif data.get("type") == "text":
                         await log_message(session_id, "in", "text", text=data["text"])
                         msg = {
@@ -4622,6 +4662,23 @@ async def websocket_endpoint(client_ws: WebSocket):
                                       "do not invent any.")
                     except Exception as _le:
                         result = "[ERROR] could not read the conversation list: %s" % type(_le).__name__
+                elif fname == "look_through_camera":
+                    _left = _cam.open()
+                    if _left <= 0:
+                        _cam.close()
+                        result = ("You have looked many times in this call already. Tell her in one "
+                                  "short line that you would rather carry on talking for now.")
+                    else:
+                        try:
+                            await client_ws.send_json({"type": "camera_request"})
+                            await log_message(session_id, "server", "camera_open", text="burst requested")
+                            result = ("The camera is opening on her phone and a few pictures are on "
+                                      "their way. Wait for them. Read any text out verbatim first. If "
+                                      "you cannot read it, say what is wrong with the picture in one "
+                                      "short line and ask her to try again; do not guess.")
+                        except Exception as _cme:
+                            _cam.close()
+                            result = "[ERROR] could not reach her phone to open the camera: %s" % type(_cme).__name__
                 elif fname == "end_call":
                     # The agent decided the conversation is over. Let the goodbye it
                     # already said play, then hang up by closing the client socket.
