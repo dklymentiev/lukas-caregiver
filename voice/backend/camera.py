@@ -18,16 +18,16 @@ prove it stayed that way.
 """
 import time
 
-# One request means one look: a short burst, not a video. Her hand moves and autofocus
-# lags, and she cannot glance at the result to decide whether to retake it, so three
-# frames give the model something to choose from. A fourth adds cost, not information.
-FRAMES_PER_REQUEST = 3
+# One request means one picture. The burst of three predated the pause that lets her
+# aim; with the pause, the extra frames mostly repeat the first one, and a look that
+# fails is retried by asking again, which costs one more frame rather than three.
+FRAMES_PER_REQUEST = 1
 
 # A ceiling for the whole call, so a stuck or hostile client cannot spend the budget
 # and cannot keep the camera producing frames in her flat. Twenty looks: the first
 # real reading session used nine in two minutes, and being cut off mid-label is the
 # one failure this feature cannot afford.
-MAX_FRAMES_PER_SESSION = 60
+MAX_FRAMES_PER_SESSION = 25  # twenty-five looks in one call is generous
 
 # A frame at long edge 1024 and quality 0.6 lands around 100 KB. Anything far above
 # that is not a photo of a price tag; it is a client doing something else.

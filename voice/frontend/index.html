@@ -203,6 +203,10 @@ var LOCAL_BARGE_RMS = 0.04;     // AGC speech is ~0.05-0.15; cancelled echo << 0
 var LOCAL_BARGE_FRAMES = 2;     // ~2 processor frames = ~170ms sustained speech
 
 // Barge-in: drop queued audio AND kill the chunk currently playing.
+// Local speech has to die with everything else: it was the one voice barge-in could
+// not touch, so she was talked over by a robot she could not interrupt.
+function cancelLocalSpeech() { try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {} }
+
 function stopPlayback() {
   audioQueue = [];
   if (currentSource) {
@@ -302,25 +306,40 @@ function connect() {
         }
       } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("access granted (deterministic)");
+    } else if (msg.type === "camera_light") {
+      setCameraLight(!!msg.on);
     } else if (msg.type === "camera_request") {
       takeCameraBurst({ closer: !!msg.closer, light: !!msg.light });
     } else if (msg.type === "unenrolled") {
-      // Not a connection fault: this device simply has no credential yet. Stop, say why,
-      // and do not retry -- retrying cannot produce an identity, it only hides the reason.
+      // Not a connection fault: this device has no credential yet. It may still be a
+      // device that was trusted under the old scheme, in which case the service will
+      // convert it in place. Try that ONCE, then reconnect; a device that is not on the
+      // list cannot become one by asking twice.
       if (connectBeepTimer) { clearInterval(connectBeepTimer); connectBeepTimer = null; }
       intentionalClose = true;
-      var reason = msg.text || "This device has not been set up yet.";
-      try {
-        if (window.speechSynthesis) {
-          var uu = new SpeechSynthesisUtterance(reason);
-          if (msg.lang) uu.lang = msg.lang;
-          window.speechSynthesis.speak(uu);
-        }
-      } catch (e) {}
-      stop();
-      statusEl.textContent = reason;
-      connEl.className = "connection err";
-      if (typeof addDbgEvent === "function") addDbgEvent("unenrolled device");
+      if (!window.__triedMigrate) {
+        window.__triedMigrate = true;
+        statusEl.textContent = "setting up this device...";
+        fetch("/api/device/migrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ uid: getUid() })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+          if (j && j.migrated) {
+            if (typeof addDbgEvent === "function") addDbgEvent("device migrated, reconnecting");
+            intentionalClose = false;
+            setTimeout(function () { if (active) { connect(); } else { start(); } }, 300);
+          } else {
+            explainUnenrolled(msg);
+          }
+        }).catch(function () { explainUnenrolled(msg); });
+        return;
+      }
+      explainUnenrolled(msg);
+      return;
+    } else if (msg.type === "__never__") {
+      explainUnenrolled(msg);
     } else if (msg.type === "end_call") {
       // The agent ended the call (said goodbye / went idle). Do a real stop so the
       // UI resets to "tap to talk" and we do NOT auto-reconnect.
@@ -491,6 +510,70 @@ orb.onclick = function() {
 // happens only when the model decided she asked it to.
 var camStream = null;
 
+var lightOn = false;
+var lightTimer = null;
+
+function openCamera() {
+  // One stream, reused: the torch cannot burn without it, and reopening the camera for
+  // every look would kill the light between pictures.
+  if (camStream) return Promise.resolve(camStream);
+  return navigator.mediaDevices
+    .getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
+    .then(function (stream) { camStream = stream; return stream; });
+}
+
+function applyTorch(on) {
+  try {
+    var tr = camStream && camStream.getVideoTracks()[0];
+    if (!tr || !tr.getCapabilities) return false;
+    var caps = tr.getCapabilities() || {};
+    if (!caps.torch) return false;
+    tr.applyConstraints({ advanced: [{ torch: !!on }] });
+    return true;
+  } catch (e) { return false; }
+}
+
+function setCameraLight(on) {
+  if (!on) {
+    var wasSupported = applyTorch(false);
+    lightOn = false;
+    if (lightTimer) { clearTimeout(lightTimer); lightTimer = null; }
+    stopCamera();
+    try { ws.send(JSON.stringify({ type: "light_state", on: false, supported: true })); } catch (e) {}
+    return;
+  }
+  openCamera().then(function () {
+    var ok = applyTorch(true);
+    lightOn = ok;
+    if (ok) {
+      // She cannot see that it is on. Three minutes, then it goes out by itself.
+      if (lightTimer) clearTimeout(lightTimer);
+      lightTimer = setTimeout(function () { setCameraLight(false); }, 180000);
+    } else {
+      stopCamera();
+    }
+    try { ws.send(JSON.stringify({ type: "light_state", on: ok, supported: ok })); } catch (e) {}
+  }).catch(function (err) {
+    lightOn = false;
+    try { ws.send(JSON.stringify({ type: "camera_denied", reason: String(err && err.name || err) })); } catch (e) {}
+  });
+}
+
+function explainUnenrolled(msg) {
+  var reason = (msg && msg.text) || "This device has not been set up yet.";
+  try {
+    if (window.speechSynthesis) {
+      var uu = new SpeechSynthesisUtterance(reason);
+      if (msg && msg.lang) uu.lang = msg.lang;
+      window.speechSynthesis.speak(uu);
+    }
+  } catch (e) {}
+  stop();
+  statusEl.textContent = reason;
+  connEl.className = "connection err";
+  if (typeof addDbgEvent === "function") addDbgEvent("unenrolled device");
+}
+
 function stopCamera() {
   if (camStream) {
     try { camStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
@@ -523,10 +606,9 @@ function takeCameraBurst(opts) {
     try { ws.send(JSON.stringify({ type: "camera_denied", reason: "unsupported" })); } catch (e) {}
     return;
   }
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
+  openCamera()
     .then(function (stream) {
-      camStream = stream;
-      if (opts.light) {
+      if (opts.light && !lightOn) {
         // Only where the device offers it. Asked for, attempted, reported.
         try {
           var tr = stream.getVideoTracks()[0];
@@ -547,17 +629,21 @@ function takeCameraBurst(opts) {
       // destination. Two and a half seconds is roughly how long that sentence takes to
       // say and act on.
       var AIM_DELAY_MS = 2500;
-      // Then spread the frames wider than a shutter: focus settles, a shaking hand lands
-      // at least one usable picture, and a phone that arrived late is still caught.
+      // A torch that has just come on needs a moment before the sensor believes it.
+      if (torchOn) { AIM_DELAY_MS += 1200; }
+      // One frame, taken once she has aimed. If it is unusable he says so and asks
+      // again, which is a second frame rather than two wasted ones.
       var timer = setTimeout(function () { timer = setInterval(function () {
         var b64 = frameToJpeg(v, opts.closer);
         if (b64) {
           try { ws.send(JSON.stringify({ type: "image_chunk", image: b64 })); } catch (e) {}
           shots++;
         }
-        if (shots >= 3) {
+        if (shots >= 1) {
           clearInterval(timer);
-          stopCamera();
+          // Let the light live a moment past the shutter: killing it in the same tick is
+          // what made it look like a fault rather than a flash.
+          if (!lightOn) { setTimeout(stopCamera, torchOn ? 400 : 0); }
           try {
             ws.send(JSON.stringify({ type: "camera_done", closer: !!opts.closer,
                                      light_requested: !!opts.light, light_on: torchOn }));

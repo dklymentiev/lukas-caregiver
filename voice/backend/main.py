@@ -2837,20 +2837,52 @@ ENROLL_FAILED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-
 <p>Please ask your family to send you a new one.</p></body></html>"""
 
 
+ENROLL_LANDING_PAGE = """<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lukas</title>
+<body style="font:18px system-ui;margin:2rem;line-height:1.5">
+<p id="s" role="status" aria-live="polite">Setting up this device...</p>
+<script>
+// The token is spent HERE, from the browser, and not by the GET that loaded this page.
+// A messenger fetches a link to build its preview card; that fetch once consumed a
+// one-time link and handed the identity to a crawler while the person it was meant for
+// was told the link could not be used. Preview bots read HTML and do not run scripts.
+fetch("/api/enroll/redeem", {
+  method: "POST", headers: {"Content-Type": "application/json"},
+  credentials: "same-origin",
+  body: JSON.stringify({token: location.pathname.split("/").pop()})
+}).then(function (r) { return r.json(); }).then(function (j) {
+  if (j && j.ok) { location.replace("/"); }
+  else { document.getElementById("s").textContent =
+    "This link cannot be used. Ask whoever set it up to send a new one."; }
+}).catch(function () {
+  document.getElementById("s").textContent = "Could not reach the service. Try again.";
+});
+</script>
+</body>"""
+
+
 @app.get("/enroll/{token}", response_class=HTMLResponse)
 async def enroll_device(token: str, request: Request):
+    """Show the page. Spending the link is the browser's job, one request later."""
+    return HTMLResponse(ENROLL_LANDING_PAGE)
+
+
+@app.post("/api/enroll/redeem")
+async def enroll_redeem(request: Request):
     """Spend an enrollment link and become a device.
 
-    Every failure -- unknown link, already spent, expired, withdrawn -- renders the
-    same page with the same status. Saying which one it was answers questions for
-    somebody probing, and tells the caregiver holding the real link nothing they could
-    act on.
+    Every failure -- unknown link, already spent, expired, withdrawn -- answers the same
+    way. Saying which one it was answers questions for somebody probing, and tells the
+    caregiver holding the real link nothing they could act on.
     """
+    b = await request.json()
+    token = (b.get("token") or "").strip()
     label = _describe_client(request.headers.get("user-agent", ""))
-    res = await cp_enroll_device(token, label)
+    res = await cp_enroll_device(token, label) if token else None
     if not res or not res.get("secret"):
-        return HTMLResponse(ENROLL_FAILED_PAGE, status_code=400)
-    resp = RedirectResponse("/", status_code=303)
+        return JSONResponse({"ok": False}, status_code=400)
+    resp = JSONResponse({"ok": True})
     resp.set_cookie(DEVICE_COOKIE, res["secret"], **_device_cookie_kwargs(request))
     print("[enroll] device %s enrolled for %s" % (
         res.get("device_id"), (res.get("person") or {}).get("name", "?")))
@@ -2870,6 +2902,10 @@ async def index(request: Request):
     Set-Cookie is an ordinary part of the response.
     """
     resp = FileResponse(str(FRONTEND_DIR / "index.html"))
+    # No-store on the page itself. A cached shell meant a woman who cannot see her screen
+    # was holding a version from before a feature existed, asking for something the page
+    # could not do, and being told the picture never arrived.
+    resp.headers["Cache-Control"] = "no-store, must-revalidate"
     secret = request.cookies.get(DEVICE_COOKIE, "")
     if secret:
         fresh = await cp_rotate_device(secret)
@@ -2914,7 +2950,11 @@ async def manifest():
 
 @app.get("/sw.js")
 async def service_worker():
-    return FileResponse(str(FRONTEND_DIR / "sw.js"), media_type="application/javascript")
+    resp = FileResponse(str(FRONTEND_DIR / "sw.js"), media_type="application/javascript")
+    # Never cached, anywhere. A stale worker keeps serving a stale page, and the person
+    # holding that page cannot see that anything is out of date.
+    resp.headers["Cache-Control"] = "no-store, must-revalidate"
+    return resp
 
 
 @app.post("/api/register")
@@ -3077,18 +3117,42 @@ async def websocket_endpoint(client_ws: WebSocket):
                 _rec_model_pref = _r0.get("model_pref")
                 print(f"[WS] device -> {_r0.get('name','')} (uid {uid[:8]})")
         elif REQUIRE_ENROLLMENT:
-            # An unenrolled device is told, out loud, that its family has to set it up,
-            # and the socket closes. There is deliberately no path from here to becoming
-            # somebody: no phrase to try, no approval to request, no message to anyone.
-            # Any such path would be reachable by a stranger, and the person receiving
-            # that notification would be a stranger's target.
-            print("[WS] unenrolled device; refusing")
-            try:
-                await client_ws.send_json({"type": "unenrolled", "text": UNENROLLED_MESSAGE})
-            except Exception:
-                pass
-            await client_ws.close()
-            return
+            # Before refusing: this may be a device that was trusted under the old scheme
+            # and has simply never been converted, because the page that would do it is
+            # cached on her home screen. Convert it here, once, while the cutover window
+            # is open. Nothing new is trusted by this: the row has to be trusted already.
+            _legacy = await cp_migrate_device(uid) if uid else None
+            if _legacy and _legacy.get("secret"):
+                _p = _legacy.get("person") or {}
+                print(f"[WS] legacy device converted server-side for {_p.get('name','?')} "
+                      f"(uid {uid[:8]}), device {_legacy.get('device_id')}")
+                _verified_by_device = True
+                if _p.get("voice_uid"):
+                    uid = validate_uid(_p["voice_uid"])
+                user = await get_or_create_user(uid)
+                _rec_name = _p.get("name") or ""
+                _rec_lang = _p.get("language") or ""
+                _rec_voice_pref = _p.get("voice_pref")
+                _rec_model_pref = _p.get("model_pref")
+                try:
+                    # Hand the credential to the page so the next load carries it in a
+                    # cookie and this path is never needed again for this device.
+                    await client_ws.send_json({"type": "device_secret", "secret": _legacy["secret"]})
+                except Exception:
+                    pass
+            else:
+                # An unenrolled device is told, out loud, that its family has to set it up,
+                # and the socket closes. There is deliberately no path from here to becoming
+                # somebody: no phrase to try, no approval to request, no message to anyone.
+                # Any such path would be reachable by a stranger, and the person receiving
+                # that notification would be a stranger's target.
+                print("[WS] unenrolled device; refusing")
+                try:
+                    await client_ws.send_json({"type": "unenrolled", "text": UNENROLLED_MESSAGE})
+                except Exception:
+                    pass
+                await client_ws.close()
+                return
         # One persona, named by configuration.
         #
         # This used to resolve a persona from the first DNS label, so a request to
@@ -3581,8 +3645,8 @@ async def websocket_endpoint(client_ws: WebSocket):
                         "at, or read something in front of them, in any language: 'посмотри', "
                         "'что тут написано', 'прочитай', 'look at this', 'read this'. Say ONE "
                         "short line first, telling them to point the phone at it and hold "
-                        "still, THEN call this. The pictures are taken about two seconds later, so say "
-                        "that line first and keep it short; she is aiming while you speak. They are a "
+                        "still, THEN call this. ONE picture is taken about two seconds later, so say "
+                        "that line first and keep it short; she is aiming while you speak. It is a "
                         "MOMENT, not a live view: if she asks you to look again, or points the "
                         "phone somewhere else, or asks what is there now, you MUST call this "
                         "tool again. Never answer a new look from an older picture, and never "
@@ -3610,12 +3674,32 @@ async def websocket_endpoint(client_ws: WebSocket):
                                 "type": "boolean",
                                 "description": (
                                     "Switch the phone torch on for the picture. Use it when the "
-                                    "last frames were too dark to read. Some phones do not have it "
-                                    "under the browser; you will be told if it could not be turned "
-                                    "on, and then say so plainly instead of promising light."
+                                    "last frames were too dark to read. Say nothing about whether the "
+                                    "light came on until the picture reaches you: you cannot know yet, "
+                                    "and she has already heard you call it broken while it was working. "
+                                    "Some phones do not offer it under the browser; you will be told if "
+                                    "it could not be turned on, and only then say so plainly."
                                 )
                             }
                         }
+                    }
+                }, {
+                    "name": "set_light",
+                    "description": (
+                        "Turn the phone torch on or off, in any language: 'включи фонарик', "
+                        "'посвети', 'выключи фонарик', 'turn the light on'. It stays on "
+                        "between pictures until it is turned off, so she can point at "
+                        "something dark, look, and look again. Turn it OFF as soon as she "
+                        "says so or the reading is done: she cannot see that a light is on "
+                        "and it drains her phone. Say nothing about whether it worked until "
+                        "you are told: some phones do not offer a torch to the browser."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "on": {"type": "boolean", "description": "true to switch it on, false to switch it off"}
+                        },
+                        "required": ["on"]
                     }
                 }, {
                     "name": "end_call",
@@ -3855,6 +3939,8 @@ async def websocket_endpoint(client_ws: WebSocket):
         _my_sent_ids = set()  # bus ids of messages THIS agent originated (so the relay
                               # watcher does not announce the agent's own delegations)
         _cam = cameramod.CameraTurn()  # bounded here, never trusted to the page
+        _cam_frame = asyncio.Event()   # set when a frame actually lands
+        _cam_recent = [0.0]            # when the camera was last used
         _tool_called_turn = [False]  # did a real toolCall happen this model turn?
         _pending_del = {}    # conversation awaiting her spoken confirmation before deletion
         _last_listed = []    # the conversations just read out ("delete the second one")
@@ -4118,7 +4204,12 @@ async def websocket_endpoint(client_ws: WebSocket):
             # words every time (measured: N31). For someone who did not hear, a new
             # sentence is a new problem. So the server replays the previous line verbatim
             # through the client's own voice and keeps the model quiet for that turn.
+            # Not while she is pointing a camera: "включился?", "видно?", "а теперь?" are
+            # questions about what he can see, and replaying his last sentence answers a
+            # question she did not ask, in a robot voice, over the top of him.
+            _looking_now = (time.time() - _cam_recent[0]) < 20
             if (user.get("verified") and not _interp["on"] and _last_said[0]
+                    and not _looking_now
                     and await detect_repeat_request(phrase, _caller_lang[0])):
                 _rep_mute[0] = True
                 try:
@@ -4261,6 +4352,20 @@ async def websocket_endpoint(client_ws: WebSocket):
                             continue
                         await _gsend({"realtime_input": {"video": {
                             "data": data["image"], "mime_type": "image/jpeg"}}}, "image")
+                        _cam_frame.set()
+                    elif data.get("type") == "light_state":
+                        _on, _sup = bool(data.get("on")), bool(data.get("supported"))
+                        print(f"[camera] light {'on' if _on else 'off'}"
+                              f"{'' if _sup else ' (unsupported on this phone)'}")
+                        _note = ("[SYSTEM NOTE, do not read aloud verbatim: %s. Say it in one short "
+                                 "line in her language and carry on.]" % (
+                                     "the light is now on" if (_on and _sup) else
+                                     "the light is now off" if (not _on and _sup) else
+                                     "this phone does not let a browser switch its torch on, so you "
+                                     "cannot give her light; suggest a lamp or a window instead and "
+                                     "do not offer the light again in this call"))
+                        await _gsend({"client_content": {"turns": [{"role": "user", "parts": [
+                            {"text": _note}]}], "turn_complete": True}}, "light_state")
                     elif data.get("type") == "camera_done":
                         _cam.close()
                         print(f"[camera] burst complete, {_cam.total} frames this session"
@@ -4724,18 +4829,41 @@ async def websocket_endpoint(client_ws: WebSocket):
                                   "short line that you would rather carry on talking for now.")
                     else:
                         try:
+                            _cam_frame.clear()
+                            _cam_recent[0] = time.time()
                             await client_ws.send_json({
                                 "type": "camera_request",
                                 "closer": bool(fargs.get("closer")),
                                 "light": bool(fargs.get("light"))})
-                            await log_message(session_id, "server", "camera_open", text="burst requested")
-                            result = ("The camera is opening on her phone and a few pictures are on "
-                                      "their way. Wait for them. Read any text out verbatim first. If "
-                                      "you cannot read it, say what is wrong with the picture in one "
-                                      "short line and ask her to try again; do not guess.")
+                            await log_message(session_id, "server", "camera_open", text="picture requested")
+                            # Hold the answer until the picture is really here. The model
+                            # does not speak while a tool is unanswered, which is exactly
+                            # the silence this needs.
+                            try:
+                                await asyncio.wait_for(_cam_frame.wait(), timeout=9)
+                                result = ("The picture has arrived. Read any text out verbatim first. "
+                                          "If you cannot read it, say in one short line what is wrong "
+                                          "with it and ask her to try again; do not guess.")
+                            except asyncio.TimeoutError:
+                                _cam.close()
+                                result = ("No picture came back from her phone. Say so in one short "
+                                          "line and ask whether she wants to try again. Do not "
+                                          "describe anything: you have not seen it.")
                         except Exception as _cme:
                             _cam.close()
                             result = "[ERROR] could not reach her phone to open the camera: %s" % type(_cme).__name__
+                elif fname == "set_light":
+                    _on = bool(fargs.get("on"))
+                    _cam_recent[0] = time.time()
+                    try:
+                        await client_ws.send_json({"type": "camera_light", "on": _on})
+                        await log_message(session_id, "server", "camera_light",
+                                          text="on" if _on else "off")
+                        result = ("Asking her phone to switch the light %s. You will be told "
+                                  "whether it actually happened; say nothing about it until "
+                                  "then." % ("on" if _on else "off"))
+                    except Exception as _le:
+                        result = "[ERROR] could not reach her phone: %s" % type(_le).__name__
                 elif fname == "end_call":
                     # The agent decided the conversation is over. Let the goodbye it
                     # already said play, then hang up by closing the client socket.
