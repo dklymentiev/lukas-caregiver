@@ -303,7 +303,7 @@ function connect() {
       } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("access granted (deterministic)");
     } else if (msg.type === "camera_request") {
-      takeCameraBurst();
+      takeCameraBurst({ closer: !!msg.closer, light: !!msg.light });
     } else if (msg.type === "unenrolled") {
       // Not a connection fault: this device simply has no credential yet. Stop, say why,
       // and do not retry -- retrying cannot produce an identity, it only hides the reason.
@@ -498,20 +498,27 @@ function stopCamera() {
   }
 }
 
-function frameToJpeg(video) {
+function frameToJpeg(video, closer) {
   var LONG_EDGE = 1024;                      // a price tag is legible at this size
   var w = video.videoWidth, h = video.videoHeight;
   if (!w || !h) return null;
-  var scale = Math.min(1, LONG_EDGE / Math.max(w, h));
+  // CLOSER is a centre crop sent at full size: the middle half of the frame becomes the
+  // whole picture. No device zoom is involved, so it works on phones whose browsers
+  // ignore zoom constraints entirely, which is most of them.
+  var sx = 0, sy = 0, sw = w, sh = h;
+  if (closer) { sw = Math.round(w / 2); sh = Math.round(h / 2); sx = Math.round(w / 4); sy = Math.round(h / 4); }
+  var scale = Math.min(1, LONG_EDGE / Math.max(sw, sh));
   var c = document.createElement("canvas");
-  c.width = Math.round(w * scale);
-  c.height = Math.round(h * scale);
-  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  c.width = Math.round(sw * scale);
+  c.height = Math.round(sh * scale);
+  c.getContext("2d").drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
   var url = c.toDataURL("image/jpeg", 0.6);  // about 100 KB, small enough to stream
   return url.slice(url.indexOf(",") + 1);
 }
 
-function takeCameraBurst() {
+function takeCameraBurst(opts) {
+  opts = opts || {};
+  var torchOn = false;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     try { ws.send(JSON.stringify({ type: "camera_denied", reason: "unsupported" })); } catch (e) {}
     return;
@@ -519,6 +526,14 @@ function takeCameraBurst() {
   navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
     .then(function (stream) {
       camStream = stream;
+      if (opts.light) {
+        // Only where the device offers it. Asked for, attempted, reported.
+        try {
+          var tr = stream.getVideoTracks()[0];
+          var caps = tr.getCapabilities ? tr.getCapabilities() : {};
+          if (caps && caps.torch) { tr.applyConstraints({ advanced: [{ torch: true }] }); torchOn = true; }
+        } catch (e) { torchOn = false; }
+      }
       var v = document.createElement("video");
       v.setAttribute("playsinline", "");
       v.muted = true;
@@ -527,11 +542,15 @@ function takeCameraBurst() {
     })
     .then(function (v) {
       var shots = 0;
-      // Three frames about 700 ms apart: enough spread for focus to settle and for a
-      // shaking hand to land one usable picture, short enough that she is still holding
-      // the phone where she meant to.
-      var timer = setInterval(function () {
-        var b64 = frameToJpeg(v);
+      // WAIT BEFORE THE FIRST FRAME. The model asks her to point the phone at the same
+      // moment it calls the tool, so an immediate burst photographs the journey, not the
+      // destination. Two and a half seconds is roughly how long that sentence takes to
+      // say and act on.
+      var AIM_DELAY_MS = 2500;
+      // Then spread the frames wider than a shutter: focus settles, a shaking hand lands
+      // at least one usable picture, and a phone that arrived late is still caught.
+      var timer = setTimeout(function () { timer = setInterval(function () {
+        var b64 = frameToJpeg(v, opts.closer);
         if (b64) {
           try { ws.send(JSON.stringify({ type: "image_chunk", image: b64 })); } catch (e) {}
           shots++;
@@ -539,10 +558,13 @@ function takeCameraBurst() {
         if (shots >= 3) {
           clearInterval(timer);
           stopCamera();
-          try { ws.send(JSON.stringify({ type: "camera_done" })); } catch (e) {}
+          try {
+            ws.send(JSON.stringify({ type: "camera_done", closer: !!opts.closer,
+                                     light_requested: !!opts.light, light_on: torchOn }));
+          } catch (e) {}
           if (typeof addDbgEvent === "function") addDbgEvent("camera: burst sent, camera released");
         }
-      }, 700);
+      }, 900); }, AIM_DELAY_MS);
     })
     .catch(function (err) {
       stopCamera();

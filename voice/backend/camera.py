@@ -24,8 +24,10 @@ import time
 FRAMES_PER_REQUEST = 3
 
 # A ceiling for the whole call, so a stuck or hostile client cannot spend the budget
-# and cannot keep the camera producing frames in her flat.
-MAX_FRAMES_PER_SESSION = 30
+# and cannot keep the camera producing frames in her flat. Twenty looks: the first
+# real reading session used nine in two minutes, and being cut off mid-label is the
+# one failure this feature cannot afford.
+MAX_FRAMES_PER_SESSION = 60
 
 # A frame at long edge 1024 and quality 0.6 lands around 100 KB. Anything far above
 # that is not a photo of a price tag; it is a client doing something else.

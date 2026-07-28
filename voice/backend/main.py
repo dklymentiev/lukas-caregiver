@@ -3334,6 +3334,16 @@ async def websocket_endpoint(client_ws: WebSocket):
                     if _ann_shown >= 2:
                         continue  # at most 2 announces/call; the rest wait for next time
                     _ann_shown += 1
+                    # Count the OFFER, separately from being spoken. This is not a
+                    # delivery record; it is the counter that stops an entry nobody can
+                    # match from being read out at the top of every call for ever.
+                    entry["offered_count"] = entry.get("offered_count", 0) + 1
+                    if entry["offered_count"] > 3:
+                        entry["status"] = "done"
+                        print(f"[Session {session_id}] announce given up after "
+                              f"{entry['offered_count']} offers, never matched as spoken: "
+                              f"{(entry.get('text') or '')[:60]}")
+                        continue
                     # NOT spent here. Being placed in the prompt is not being said: the
                     # model can open with a short greeting and never mention it, and with
                     # max_shows=1 that silently consumed the one message her family left
@@ -3571,15 +3581,42 @@ async def websocket_endpoint(client_ws: WebSocket):
                         "at, or read something in front of them, in any language: 'посмотри', "
                         "'что тут написано', 'прочитай', 'look at this', 'read this'. Say ONE "
                         "short line first, telling them to point the phone at it and hold "
-                        "still, THEN call this. A few pictures arrive immediately after. Read "
-                        "any text out VERBATIM first, then describe only what matters. If the "
+                        "still, THEN call this. The pictures are taken about two seconds later, so say "
+                        "that line first and keep it short; she is aiming while you speak. They are a "
+                        "MOMENT, not a live view: if she asks you to look again, or points the "
+                        "phone somewhere else, or asks what is there now, you MUST call this "
+                        "tool again. Never answer a new look from an older picture, and never "
+                        "say that nothing has changed: you cannot know that without looking. "
+                        "Read any text out VERBATIM first, then describe only what matters. If the "
                         "picture is unusable, say what is wrong in one short line, too close, "
                         "too dark, only the edge of it, hold still, and ask them to try again. "
                         "Never guess at half a word: a wrong expiry date said confidently is "
                         "worse than no answer. You may read what a medicine box says, but you "
                         "still do not explain what the medicine is for or what dose to take."
                     ),
-                    "parameters": {"type": "object", "properties": {}}
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "closer": {
+                                "type": "boolean",
+                                "description": (
+                                    "Take the picture zoomed into the middle of the frame. Use it "
+                                    "for small print: a dose on a box, an expiry date, a price. If "
+                                    "you could see the label but not read it, ask for this rather "
+                                    "than asking her to move the phone again."
+                                )
+                            },
+                            "light": {
+                                "type": "boolean",
+                                "description": (
+                                    "Switch the phone torch on for the picture. Use it when the "
+                                    "last frames were too dark to read. Some phones do not have it "
+                                    "under the browser; you will be told if it could not be turned "
+                                    "on, and then say so plainly instead of promising light."
+                                )
+                            }
+                        }
+                    }
                 }, {
                     "name": "end_call",
                     "description": (
@@ -4061,7 +4098,10 @@ async def websocket_endpoint(client_ws: WebSocket):
             # server noticing the specific case, because a rule stated once at the top of
             # a long prompt loses to the pull of being helpful. Detection is exact-ish
             # (normalised, near-identical), never a judgement about meaning.
-            if user.get("verified") and not _interp["on"]:
+            _looks_again = any(w in (phrase or "").lower() for w in (
+                "посмотр", "погляд", "глянь", "прочит", "почитай", "подивись", "глян",
+                "look", "read this", "see this"))
+            if user.get("verified") and not _interp["on"] and not _looks_again:
                 _un = _del_norm(phrase)
                 if len(_un) > 8:
                     import difflib as _dl
@@ -4223,7 +4263,18 @@ async def websocket_endpoint(client_ws: WebSocket):
                             "data": data["image"], "mime_type": "image/jpeg"}}}, "image")
                     elif data.get("type") == "camera_done":
                         _cam.close()
-                        print(f"[camera] burst complete, {_cam.total} frames this session")
+                        print(f"[camera] burst complete, {_cam.total} frames this session"
+                              f"{' (closer)' if data.get('closer') else ''}"
+                              f"{' (torch on)' if data.get('light_on') else ''}")
+                        if data.get("light_requested") and not data.get("light_on"):
+                            # Tell him it failed, so he does not promise her a light that
+                            # never came on. A phone without torch control is common.
+                            await _gsend({"client_content": {"turns": [{"role": "user", "parts": [{"text": (
+                                "[SYSTEM NOTE, do not read aloud verbatim: the torch could not be turned on "
+                                "on this phone. If the picture was too dark, say in one short line that you "
+                                "cannot switch her light on from here and ask her to move nearer a lamp or "
+                                "a window. Do not offer the light again in this call.]")}]}],
+                                "turn_complete": True}}, "torch_failed")
                     elif data.get("type") == "camera_denied":
                         _cam.close()
                         print("[camera] the browser refused the camera")
@@ -4673,7 +4724,10 @@ async def websocket_endpoint(client_ws: WebSocket):
                                   "short line that you would rather carry on talking for now.")
                     else:
                         try:
-                            await client_ws.send_json({"type": "camera_request"})
+                            await client_ws.send_json({
+                                "type": "camera_request",
+                                "closer": bool(fargs.get("closer")),
+                                "light": bool(fargs.get("light"))})
                             await log_message(session_id, "server", "camera_open", text="burst requested")
                             result = ("The camera is opening on her phone and a few pictures are on "
                                       "their way. Wait for them. Read any text out verbatim first. If "
