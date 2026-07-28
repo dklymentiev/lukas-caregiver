@@ -5,6 +5,23 @@ All notable changes to `voice-service` go here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are semver. Tags on `main` correspond to the `VERSION` file.
 
+## [1.2.0] - 2026-07-28  (she can point the phone at something and be told what it says)
+
+### Added
+- **Camera.** She says "Лукас, посмотри", points the phone, and he reads out what is in front of her. Built for the shop, not the flat: her electronic magnifier is better at home and is not in her bag at the till. Opening the camera is a tool the model calls, not a phrase list, so it works in every language a caregiver can set. One picture per look, taken about two and a half seconds after the request so she has time to aim; a closer look is a centre crop at full size, which reads small print without depending on zoom constraints browsers mostly ignore; and the torch is a switch he can hold on across several looks. First real use: she read the back of a supplement box, "Magnesium-Diasporal 300, гранулят, 50 пакетиков", after he told her the first frame had caught only the number and asked her to move the phone.
+- Frames never touch a store: they go into the live session and are dropped. There is no cache, no debug dump, no temporary file. NOT YET PROVEN BY A TEST: the check that scans every store for image bytes is written up (#2955) and not implemented, so today this is a property of the code rather than something the suite defends.
+- NOT MEASURED: reading accuracy and aiming guidance have no numbers. The eval set is specified (#2956) and deliberately has to be written before the prompt is tuned.
+
+### Fixed
+- Asking to look again was answered from the first look. The repeat-question guard matches words, and "посмотри ещё раз" matches "посмотри", so he replied that nothing had changed while the phone was pointed at something else. Looking is exempt from that guard now.
+- The burst fired while she was still turning the phone: the tool call and the sentence asking her to aim leave together, and the page photographed immediately.
+- He described pictures before they existed, because the tool answered as soon as the request left for the phone. The tool response is held until the frame lands, with a timeout that says plainly that nothing arrived.
+- The browser's own voice, used to repeat a sentence verbatim, could not be interrupted by anyone: barge-in only ever stopped the model's audio. It stops now, and it does not fire within twenty seconds of using the camera, where "включился?" is a question about the world.
+- An announce that could not be matched was read out at the top of every call forever. The release note is stored in one language and spoken in another, so the words never lined up and "a miss costs one repetition" became permanent. Three unmatched offers now end it.
+- **A device trusted under the old scheme could not convert itself.** The conversion lived in the page, and a home-screen app served a cached page from before it existed, so the real user was refused on every attempt for a day and told her family had to set the device up. The server now converts at the moment it would otherwise refuse, and the old identifier survives while the cutover window is open, because clearing it locked her out again on the first reconnect.
+- A messenger preview burned a one-time setup link by fetching it to build a card, nine seconds after it was issued, and the person it was meant for was told the link could not be used. Redemption moved into JavaScript, which preview bots do not run.
+- The page and the service worker are served no-store. A cached shell is invisible to someone who cannot see the screen.
+
 ## [1.1.0-rc10] - 2026-07-24  (audit remediation)
 
 ### Fixed

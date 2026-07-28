@@ -6,6 +6,13 @@ instead. Component-level history is in `voice/CHANGELOG.md` and `control-plane/C
 The format follows [Keep a Changelog](https://keepachangelog.com/). Versions are the voice
 service's; the control plane is versioned separately.
 
+## [1.2.0] - 2026-07-28
+
+The camera: she points the phone at a label and he reads it out. Details, including what is
+still unmeasured about it, are in `voice/CHANGELOG.md`. The same day found and fixed the
+reason a real user had been locked out for twenty-four hours: an old device could not convert
+itself because the conversion lived in a page her phone was serving from cache.
+
 ## [Unreleased]
 
 ### Security

@@ -27,6 +27,10 @@ Self-hosted and open source. The only running cost is the underlying voice-model
   once on the next call; a chronic condition is kept as context and not re-asked.
 - Lists her conversations out loud, numbered, and deletes any of them when she says the number as
   a word. The deletion clears every store, and the number is retired rather than reused.
+- Reads what she points the phone at. She says "look", aims, and hears what is written:
+  a price, an expiry date, a label. Built for the shop, where her magnifier is not in her
+  bag; at home the magnifier is better and this does not pretend otherwise. Accuracy is
+  NOT MEASURED yet, and the eval set is written before the prompt is tuned.
 - Interprets between her language and another.
 - Carries a message to her family, or asks a family member to call her.
 - Says out loud what it cannot do: no internet, no news, no weather, no phone calls, no explaining
