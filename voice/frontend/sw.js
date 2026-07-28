@@ -1,5 +1,7 @@
-const CACHE_NAME = 'sn-voice-v1';
-const ASSETS = ['/', '/static/icon-192.png', '/static/icon-512.png'];
+// Bumped when a shipped page failed to reach the person using it: the old
+// entry is dropped on activate, which is the only way a cached shell updates.
+const CACHE_NAME = 'sn-voice-v2';
+const ASSETS = ['/static/icon-192.png', '/static/icon-512.png'];
 
 self.addEventListener('install', (event) => {
     event.waitUntil(

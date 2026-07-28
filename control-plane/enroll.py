@@ -300,8 +300,10 @@ def migrate_legacy(fingerprint):
     if not LEGACY_OPEN or _expired(LEGACY_CUTOFF):
         return None, "closed"
     with _db() as con:
-        d = con.execute("SELECT * FROM device WHERE fingerprint=? AND status='trusted' "
-                        "AND (secret_hash IS NULL OR secret_hash='')", (fp,)).fetchone()
+        # Also matches a row that was already converted in this window: the same phone
+        # coming back after a dropped connection must not be treated as a stranger.
+        d = con.execute("SELECT * FROM device WHERE fingerprint=? AND status='trusted'",
+                        (fp,)).fetchone()
         if not d:
             return None, "invalid"
         p = con.execute("SELECT * FROM person WHERE id=? AND status='active'",
@@ -311,7 +313,12 @@ def migrate_legacy(fingerprint):
         secret = secrets.token_urlsafe(SECRET_BYTES)
         # Clear the fingerprint as we go. Leaving it would keep a second, weaker way in
         # for exactly as long as somebody forgot to clean it up.
-        con.execute("UPDATE device SET secret_hash=?, fingerprint='', enrolled_at=?, "
+        # KEEP the fingerprint while the window is open. Clearing it is the right end
+        # state, and it is what closes the second, weaker door; but a page that cannot
+        # store the new credential (a cached home-screen app, for instance) would then
+        # be refused on its very next reconnect. The window itself is the bound: when it
+        # lapses, this row stops being convertible and the fingerprint is dead anyway.
+        con.execute("UPDATE device SET secret_hash=?, enrolled_at=?, "
                     "last_seen=? WHERE id=?", (_hash(secret), now_iso(), now_iso(), d["id"]))
         con.commit()
     log_event("person:%s" % (p["voice_uid"] or p["id"]), "device_migrated", str(d["id"]),
