@@ -30,7 +30,10 @@ from zoneinfo import ZoneInfo
 import httpx
 import websockets
 
-import camera as cameramod
+try:  # started as backend.main in the container, as main.py by the probes
+    from backend import camera as cameramod
+except ImportError:
+    import camera as cameramod
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
