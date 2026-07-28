@@ -110,11 +110,14 @@ def main():
     # one: it disables memory silently, so a fresh install remembers nothing and says
     # so only in a log line.
     ok = False
-    p = os.path.join(ROOT, "docker-compose.yml")
-    if os.path.exists(p):
-        with open(p, encoding="utf-8") as fh:
+    for name in sorted(os.listdir(ROOT)):
+        if not (name.startswith("docker-compose") and name.endswith((".yml", ".yaml"))):
+            continue
+        with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
             body = fh.read()
-        ok = re.search(r"MESH_API_URL:\s*\S+", body) is not None
+        if re.search(r"MESH_API_URL[:=]\s*\S+", body):
+            ok = True
+            break
     rec("RH7", ok, "the evaluation stack points memory at the control plane")
 
     # RH8 -- the word lists cover Russian and Ukrainian. Adding a third language to
