@@ -302,6 +302,23 @@ function connect() {
         }
       } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("access granted (deterministic)");
+    } else if (msg.type === "unenrolled") {
+      // Not a connection fault: this device simply has no credential yet. Stop, say why,
+      // and do not retry -- retrying cannot produce an identity, it only hides the reason.
+      if (connectBeepTimer) { clearInterval(connectBeepTimer); connectBeepTimer = null; }
+      intentionalClose = true;
+      var reason = msg.text || "This device has not been set up yet.";
+      try {
+        if (window.speechSynthesis) {
+          var uu = new SpeechSynthesisUtterance(reason);
+          if (msg.lang) uu.lang = msg.lang;
+          window.speechSynthesis.speak(uu);
+        }
+      } catch (e) {}
+      stop();
+      statusEl.textContent = reason;
+      connEl.className = "connection err";
+      if (typeof addDbgEvent === "function") addDbgEvent("unenrolled device");
     } else if (msg.type === "end_call") {
       // The agent ended the call (said goodbye / went idle). Do a real stop so the
       // UI resets to "tap to talk" and we do NOT auto-reconnect.
