@@ -116,6 +116,40 @@ Two procedures sit in the root: [RELEASING.md](RELEASING.md) for cutting a relea
 [DEPLOY.md](DEPLOY.md) for putting one on the machine a real person uses. The second exists
 because the user of this system cannot read an error message and will not report a fault.
 
+## Where things live
+
+The repository is not the whole story. Three things the harness needs are deliberately not in
+it, and knowing where they are is the difference between a release gate and an afternoon.
+
+| What | Where | Why there |
+|---|---|---|
+| Source of truth | this repository, branch `main` | the only place code is authored |
+| Deployment checkout | `/opt/lukas-src` on the hosting VPS | what is built and shipped from |
+| Production runtime | `/opt/lukas` on the same host | the tree the running containers were built from |
+| Staging runtime | `/opt/lukas-staging` | the only stack the criteria suite and the benchmark may be pointed at; both WRITE |
+| Benchmark asset store | `bench/audio/`, `bench/noise/`, `bench/owner-raw/` on the `hq` server, under the legacy voice-service tree | large, licence-bound, or recorded by a person; all three are in `.gitignore` |
+| Run archive | `bench/results/` in that same tree | full transcripts of scripted sessions, never published |
+
+Two rules follow from this, and both were learned the expensive way.
+
+**Never re-render the stimulus to make the harness run.** `gen_audio.py` will happily produce a
+fresh set on a machine that has none, and the run that follows is measured against different
+audio than every run before it. It cannot be compared with anything, which is the one thing a
+benchmark is for. Copy the frozen set from the asset store instead:
+
+```bash
+# from the machine holding the assets, into the deployment checkout
+scp -r bench/audio bench/noise bench/owner-raw "$DEPLOY_HOST":/opt/lukas-src/voice/bench/
+```
+
+**Archive the run back.** The suite must be run where the containers are, so runs are produced on
+the deployment host and belong in the one archive. Copy the new `results/<stamp>` directory back
+to the asset store when the release is cut, or the next release has nothing to compare against.
+
+The `hq` tree is the service's former home and is frozen at 1.1.0-rc10. Read it for the assets
+and the run history; do not author code there. There is also an open-source publishing copy on
+that machine, which is a destination, not a source.
+
 ## Evaluation
 
 Measurement lives in the repository, not in a slide. The labelled sets are published in

@@ -6,6 +6,13 @@ instead. Component-level history is in `voice/CHANGELOG.md` and `control-plane/C
 The format follows [Keep a Changelog](https://keepachangelog.com/). Versions are the voice
 service's; the control plane is versioned separately.
 
+## [1.2.1] - 2026-07-29
+
+Camera looks that failed now say so instead of going quiet, a single translation request no longer
+switches him into interpreter mode, the camera is listed among the things he can do, and a second
+unowned session can no longer open and be billed. Detail in
+[voice/CHANGELOG.md](voice/CHANGELOG.md).
+
 ## [1.2.0] - 2026-07-28
 
 The camera: she points the phone at a label and he reads it out. Details, including what is

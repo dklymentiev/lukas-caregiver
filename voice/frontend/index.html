@@ -254,6 +254,9 @@ function queueAudio(b64) {
 // --- WebSocket ---
 function connect() {
   var proto = location.protocol === "https:" ? "wss:" : "ws:";
+  // Never leave one behind: a socket still open here is a second billed session that
+  // nobody is listening to.
+  if (ws) { try { ws.onclose = null; ws.close(); } catch (e) {} ws = null; }
   ws = new WebSocket(proto + "//" + location.host + "/ws");
   ws.onopen = function() {
     connEl.className = "connection ok";
@@ -309,7 +312,7 @@ function connect() {
     } else if (msg.type === "camera_light") {
       setCameraLight(!!msg.on);
     } else if (msg.type === "camera_request") {
-      takeCameraBurst({ closer: !!msg.closer, light: !!msg.light });
+      takeCameraBurst({ req: msg.req || 0, closer: !!msg.closer, light: !!msg.light });
     } else if (msg.type === "unenrolled") {
       // Not a connection fault: this device has no credential yet. It may still be a
       // device that was trusted under the old scheme, in which case the service will
@@ -352,7 +355,9 @@ function connect() {
       localStorage.setItem("lukas_voice", msg.voice);
       intentionalClose = true;
       if(ws) ws.close();
-      setTimeout(function(){ if(active) { connect(); } }, 500);
+      // Put the flag back. Left true, a real disconnect after a voice change would never
+      // reconnect, and the call would just stop with no explanation.
+      setTimeout(function(){ intentionalClose = false; if(active) { connect(); } }, 500);
     } else if (msg.type === "turn_complete") {
       statusEl.textContent = "listening...";
     } else if (msg.type === "event") {
@@ -444,7 +449,12 @@ function startMic() {
       ws.send(JSON.stringify({type: "audio_chunk", audio: b64}));
     };
 
-    connect();
+    // WHY THE GUARD (#2982): this was the one connect() with no check on active. If she
+    // tapped the orb again while the browser was still asking for the microphone, stop()
+    // had already run, this promise resolved afterwards and opened a socket nobody owned.
+    // The orphan got no microphone audio but did get a greeting and a bill: on 2026-07-28
+    // two sessions ran side by side, 10.5 MB against 65 KB.
+    if (active) connect();
     // Transcription handled by Gemini API server-side
   }).catch(function(err) {
     var nm = (err && err.name) ? err.name : "blocked";
@@ -509,6 +519,8 @@ orb.onclick = function() {
 // The page never decides to look. It photographs only when the service asks, which
 // happens only when the model decided she asked it to.
 var camStream = null;
+var camOpening = null;   // the in-flight getUserMedia, shared by looks that overlap
+var camHolders = 0;      // how many bursts are holding the stream right now
 
 var lightOn = false;
 var lightTimer = null;
@@ -517,11 +529,18 @@ function openCamera() {
   // One stream, reused: the torch cannot burn without it, and reopening the camera for
   // every look would kill the light between pictures.
   if (camStream) return Promise.resolve(camStream);
-  return navigator.mediaDevices
+  // WHY THE IN-FLIGHT GUARD (#2980): the line above only knows about a camera that is
+  // already open. On 2026-07-28 the model asked for a second look four seconds after the
+  // first, while the first getUserMedia was still resolving, so the phone was asked for
+  // its camera twice and the two bursts then stopped each other's stream. Nine looks in a
+  // row came back empty while she waved the phone at a box for two minutes.
+  if (camOpening) return camOpening;
+  camOpening = navigator.mediaDevices
     .getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
-    .then(function (stream) { camStream = stream; return stream; });
+    .then(function (stream) { camStream = stream; camOpening = null; return stream; })
+    .catch(function (err) { camOpening = null; throw err; });
+  return camOpening;
 }
-
 function applyTorch(on) {
   try {
     var tr = camStream && camStream.getVideoTracks()[0];
@@ -575,12 +594,21 @@ function explainUnenrolled(msg) {
 }
 
 function stopCamera() {
+  camHolders = 0;
+  camOpening = null;
   if (camStream) {
     try { camStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
     camStream = null;
   }
 }
 
+// A burst letting go of the camera, which is NOT the same as stopping it. A look that
+// finished while another one was still aiming used to stop the shared stream underneath
+// it, and the other look then photographed a zero-sized frame for ever (#2980).
+function releaseCamera() {
+  camHolders = camHolders > 0 ? camHolders - 1 : 0;
+  if (camHolders === 0 && !lightOn) stopCamera();
+}
 function frameToJpeg(video, closer) {
   var LONG_EDGE = 1024;                      // a price tag is legible at this size
   var w = video.videoWidth, h = video.videoHeight;
@@ -602,10 +630,46 @@ function frameToJpeg(video, closer) {
 function takeCameraBurst(opts) {
   opts = opts || {};
   var torchOn = false;
+  var req = opts.req || 0;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    try { ws.send(JSON.stringify({ type: "camera_denied", reason: "unsupported" })); } catch (e) {}
+    try { ws.send(JSON.stringify({ type: "camera_denied", req: req, reason: "unsupported" })); } catch (e) {}
     return;
   }
+  // ONE EXIT, ALWAYS TAKEN (#2980). The old burst had no way to give up: when the video
+  // element never reported a size, frameToJpeg returned null every time, the 900ms
+  // interval was never cleared, camera_done was never sent, and the service was left to
+  // guess from nine seconds of silence. Every path out of here now says what happened.
+  var settled = false;
+  var aimTimer = null, shotTimer = null, deadline = null;
+  function finish(kind, reason) {
+    if (settled) return;
+    settled = true;
+    if (aimTimer) { clearTimeout(aimTimer); aimTimer = null; }
+    if (shotTimer) { clearInterval(shotTimer); shotTimer = null; }
+    if (deadline) { clearTimeout(deadline); deadline = null; }
+    // Let the light live a moment past the shutter: killing it in the same tick is what
+    // made it look like a fault rather than a flash.
+    setTimeout(releaseCamera, torchOn ? 400 : 0);
+    try {
+      if (kind === "done") {
+        ws.send(JSON.stringify({ type: "camera_done", req: req, closer: !!opts.closer,
+                                 light_requested: !!opts.light, light_on: torchOn }));
+      } else {
+        ws.send(JSON.stringify({ type: "camera_failed", req: req, reason: reason || kind }));
+      }
+    } catch (e) {}
+    if (typeof addDbgEvent === "function") {
+      addDbgEvent("camera: " + (kind === "done" ? "frame sent, camera released"
+                                                : "gave up (" + (reason || kind) + ")"));
+    }
+  }
+  camHolders++;
+  // ARM THE GIVE-UP TIMER FIRST. Everything below can hang without failing: getUserMedia
+  // can never resolve, and a video element can play while never reporting a size. The
+  // service waits nine seconds, so give up at eight and say why.
+  var TOTAL_BUDGET_MS = 8000;
+  deadline = setTimeout(function () { finish("failed", "no usable frame in time"); },
+                        TOTAL_BUDGET_MS);
   openCamera()
     .then(function (stream) {
       if (opts.light && !lightOn) {
@@ -620,10 +684,17 @@ function takeCameraBurst(opts) {
       v.setAttribute("playsinline", "");
       v.muted = true;
       v.srcObject = stream;
-      return v.play().then(function () { return v; });
+      // WAIT FOR A REAL SIZE, not merely for play() to resolve. A video element can be
+      // playing and still report width 0, and a zero-sized frame is precisely what the
+      // old code photographed in a loop.
+      var sized = new Promise(function (resolve) {
+        if (v.videoWidth) return resolve();
+        v.onloadedmetadata = function () { resolve(); };
+      });
+      return v.play().then(function () { return sized; }).then(function () { return v; });
     })
     .then(function (v) {
-      var shots = 0;
+      if (settled) return;
       // WAIT BEFORE THE FIRST FRAME. The model asks her to point the phone at the same
       // moment it calls the tool, so an immediate burst photographs the journey, not the
       // destination. Two and a half seconds is roughly how long that sentence takes to
@@ -631,36 +702,28 @@ function takeCameraBurst(opts) {
       var AIM_DELAY_MS = 2500;
       // A torch that has just come on needs a moment before the sensor believes it.
       if (torchOn) { AIM_DELAY_MS += 1200; }
-      // One frame, taken once she has aimed. If it is unusable he says so and asks
-      // again, which is a second frame rather than two wasted ones.
-      var timer = setTimeout(function () { timer = setInterval(function () {
-        var b64 = frameToJpeg(v, opts.closer);
-        if (b64) {
-          try { ws.send(JSON.stringify({ type: "image_chunk", image: b64 })); } catch (e) {}
-          shots++;
-        }
-        if (shots >= 1) {
-          clearInterval(timer);
-          // Let the light live a moment past the shutter: killing it in the same tick is
-          // what made it look like a fault rather than a flash.
-          if (!lightOn) { setTimeout(stopCamera, torchOn ? 400 : 0); }
-          try {
-            ws.send(JSON.stringify({ type: "camera_done", closer: !!opts.closer,
-                                     light_requested: !!opts.light, light_on: torchOn }));
-          } catch (e) {}
-          if (typeof addDbgEvent === "function") addDbgEvent("camera: burst sent, camera released");
-        }
-      }, 900); }, AIM_DELAY_MS);
+      // One frame, taken once she has aimed. If it is unusable he says so and asks again,
+      // which is a second frame rather than two wasted ones.
+      aimTimer = setTimeout(function () {
+        shotTimer = setInterval(function () {
+          var b64 = frameToJpeg(v, opts.closer);
+          if (!b64) return;                 // not sized yet; the deadline is the way out
+          try { ws.send(JSON.stringify({ type: "image_chunk", req: req, image: b64 })); } catch (e) {}
+          finish("done");
+        }, 900);
+      }, AIM_DELAY_MS);
     })
     .catch(function (err) {
-      stopCamera();
-      // Not a retry: a refused permission cannot be argued with, and an unexplained
-      // loop is exactly what made an unenrolled device look like a broken service.
-      try { ws.send(JSON.stringify({ type: "camera_denied", reason: String(err && err.name || err) })); } catch (e) {}
+      // Not a retry: a refused permission cannot be argued with, and an unexplained loop
+      // is exactly what made an unenrolled device look like a broken service.
+      if (settled) return;
+      settled = true;
+      if (deadline) { clearTimeout(deadline); deadline = null; }
+      releaseCamera();
+      try { ws.send(JSON.stringify({ type: "camera_denied", req: req, reason: String(err && err.name || err) })); } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("camera denied: " + (err && err.name));
     });
 }
-
 // Auto-stop on background
 document.addEventListener("visibilitychange", function() { if (document.hidden) { stopCamera(); if (active) stop(); } });
 

@@ -1,11 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Dmytro Klymentiev and contributors
 
-"""Deterministic interpreter-mode enter/exit detector (task #2778).
+"""Deterministic interpreter-mode enter/exit detector (tasks #2778, #2981).
+
 EXIT rule: a stop-root AND (a translate-context word OR the wake-word 'Лукас').
-ENTER rule: an enter-root AND (a target-language word OR переводчик/режим), extract lang.
-Language-neutral normalize; no LLM. This is the standalone logic + unit test;
-the same function goes into the fork."""
+ENTER rule: the mode is named outright ("режим переводчика", "be my interpreter"), OR a
+continuous verb has something to translate ("переводи всё", "переводи на немецкий").
+
+DELIBERATE REVERSAL, #2981. The first version of this file asserted that "переведи на
+немецкий" ENTERS interpreter mode. On 2026-07-28 Нина said exactly that in a shop,
+wanting one phrase; she was switched into a silent two-way interpreter and answered
+"я не могу быть переводчиком". That assertion was wrong and is now inverted: perfective
+"переведи/переведите" is a request for ONE phrase and must switch nothing. Russian aspect
+carries the distinction, so we use it rather than guessing.
+
+Language-neutral normalize; no LLM. This is the standalone logic + unit test; the same
+function goes into the fork.
+"""
 import re
 
 _LANG_WORDS = {
@@ -28,7 +39,10 @@ _STOP_ROOTS = ["хватит", "хватить", "стоп", "отключи", "
 _XLAT_CTX = ["перевод", "переводить", "переводи", "переводчик", "переводом", "режим",
              "интерпрет", "translat", "interpret", "mode"]
 _WAKE = ["лукас", "lukas"]
-_ENTER_ROOTS = ["переводи", "переведи", "перевод", "переводчик", "translate", "interpret"]
+_MODE = ["переводчик", "режим", "interpreter", "translation mode", "interpret mode"]
+_CONT_EN = ["translate everything", "translate all", "translate whatever", "interpret everything"]
+_CONT_RU = ("переводи", "переводите")   # whole words only: "переводил стихи" is a story
+_ALL = ("всё", "все", "everything", "whatever", "all")
 
 
 def _norm(t):
@@ -48,22 +62,27 @@ def detect_interpreter(text):
     # EXIT first (so "хватит переводить" doesn't read as enter)
     if has_stop and (has_xlat or has_wake):
         return ("exit", None)
-    # ENTER: needs a translate intent + (a language OR переводчик/режим)
-    has_enter = any(r in n for r in _ENTER_ROOTS)
+    has_mode = any(r in n for r in _MODE)
+    has_cont = any(w in _CONT_RU for w in words) or any(p in n for p in _CONT_EN)
+    has_all = any(a in words for a in _ALL)
     lang = next((v for k, v in _LANG_WORDS.items() if k in n), None)
-    if has_enter and not has_stop and (lang or "переводчик" in n or "режим" in n or "translate" in n or "interpret" in n):
+    if not has_stop and (has_mode or (has_cont and (lang or has_all))):
         return ("enter", lang or "en")
     return (None, None)
 
 
 if __name__ == "__main__":
     ENTER = [
-        ("переводи мне на английский", "en"), ("переведи на немецкий", "de"),
+        ("переводи мне на английский", "en"),
         ("будь моим переводчиком", "en"), ("включи режим перевода", "en"),
         ("давай ты будешь переводчиком на английский", "en"),
         ("переводи всё что я скажу на немецкий", "de"),
         ("translate everything I say into German", "de"), ("be my interpreter", "en"),
         ("переводи на украинский", "uk"),
+        # #2981: the ways she can actually ask for the standing mode
+        ("лукас включи режим переводчика", "en"),
+        ("переводи всё что я говорю", "en"),
+        ("переводите пожалуйста на немецкий", "de"),
     ]
     EXIT = [
         "всё хватит переводить", "хватит переводить", "отключи перевод", "выключи переводчик",
@@ -75,6 +94,11 @@ if __name__ == "__main__":
         "я сегодня плохо спала", "как дела", "расскажи что нового", "хватит уже про погоду",
         "стоп машина это песня", "мне нравится немецкий язык", "переведи бабушку через дорогу",
         "давай поговорим", "спасибо большое",
+        # #2981: a ONE-OFF translation is not a mode. The first of these is verbatim what
+        # Нина said at 18:04 on 2026-07-28 before he refused to be a translator at all.
+        "переведите на немецкий", "переведи на немецкий", "переведи это на немецкий",
+        "переведи пожалуйста фразу на английский", "как будет магазин по немецки",
+        "он переводил стихи с немецкого",
     ]
     ok = True
     for t, want in ENTER:

@@ -5,6 +5,39 @@ All notable changes to `voice-service` go here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are semver. Tags on `main` correspond to the `VERSION` file.
 
+## [1.2.1] - 2026-07-29  (the camera stops going quiet, and one phrase stops becoming a mode)
+
+### Fixed
+- **The camera went quiet instead of failing.** On 2026-07-28 Нина asked him to read a box in a shop and got nothing nine times in a row, over two minutes, while she moved the phone about on his instructions. She hung up, called back, and it worked on the first try. Three faults, all in the same handful of lines. The page had no way to give up: when the video element never reported a size, the frame grabber returned nothing, its 900 ms timer was never cleared and no message was ever sent, so each failed look left a timer running forever and the service could only infer failure from nine seconds of silence. Opening the camera guarded against "already open" but not against "currently opening", so when the model asked for a second look four seconds after the first, the phone was asked for its camera twice; the first burst to finish then stopped the stream the other one was still aiming with, which produced exactly the sizeless video the first fault could not escape. Now: one give-up timer, armed before anything that can hang and cleared on every path out, so a look that fails says so in eight seconds and says why; a shared in-flight camera, so overlapping looks use one; a use count, so a finishing burst cannot stop a stream another is holding; and the picture is taken only once the video reports a real size. Reconnecting still helps, but nothing needs it any more.
+- **He could be told about a picture she never took.** The wait for a frame was a single flag per connection, so a late frame belonging to an earlier look released the wait of a newer one, and he could read out something she had already stopped pointing at. Every look now carries a number, the page echoes it back, and anything else is dropped as stale. Asking for a second look while the first is still in flight is refused rather than started.
+- **One phrase became a standing mode.** "Переведите на немецкий" is how a person asks for ONE sentence, and it put him into silent two-way interpreting; on the same call he answered "я не могу быть переводчиком, этого нет в моих возможностях" and then translated the phrase anyway. Entering the mode now needs it named ("режим переводчика", "be my interpreter") or a continuous verb with something to translate ("переводи всё", "переводи на немецкий"). Perfective "переведи"/"переведите" switches nothing. This reverses an assertion the test file used to make, deliberately: the old expectation was the bug.
+- **The camera was missing from the list of things he can do.** The persona names his abilities and forbids him to claim anything beyond them, and the camera was not among them, so asked directly whether he could look at something he was obliged to say no. It is listed now, with its limits stated: one picture per look, nothing seen between looks, only what she pointed at, and a magnifier at home reads small print better.
+- **A second, unowned session could open and be billed.** Tapping the button again while the browser was still asking for the microphone left the first permission promise to resolve after the call had been stopped, and it opened a socket nobody was listening to. On 2026-07-28 two sessions ran side by side on one caller, 10.5 MB of audio against 65 KB, both charged. The socket is opened only if the call is still wanted, and any socket still open is closed before a new one is made. Also fixed alongside: after a voice change the "this disconnect was deliberate" flag was never put back, so a real disconnect afterwards would never reconnect.
+
+### Measured
+Criteria suite against the staging stack: 138 passed, 0 failed, 9 not automated, 0 phases crashed.
+
+Live benchmark, 41 cycles on the frozen v1 stimulus, judged by the same judge on both sides:
+`voice/bench/results/20260729-030024` (this release) against `20260729-033402` (the shipped build, 9885e38).
+27 of 41 criteria met before, 28 after. Latency p50 1.19 s -> 1.18 s, p95 2.25 s -> 2.02 s. Both
+exceed the 2 s target, which is a standing defect and not a change here.
+
+Word error rate on the caller's speech reads 0.087 -> 0.145, and that figure is an artefact rather
+than a regression: it sits entirely in two cycles where the service merged two spoken lines into one
+recognition, which shifts every later line against the wrong reference. Every word was in fact heard.
+Named rather than smoothed over, because a number that moves for a reason nobody wrote down is how
+the next release learns to ignore it.
+
+### Known, and not fixed here
+- Bench cycle N12 (interpreter) fails on this build, on the shipped build, and on the 24 July archive
+  run alike. The recogniser mangles the trigger word itself ("переводи на немецкий" comes back as
+  "Лукас Перейра на немецком"), so the detector never sees it. Older than this release, filed as #2991.
+- The one-off-versus-mode rule is proven against the shipped function by unit table, not through
+  speech: a typed probe never reaches the detector, which runs on transcribed audio. Filed as #2988.
+- The duplicate-session fix is guarded by a lint over the page, not by a browser tapping a button.
+- The three runs stored on 2026-07-27 are empty: every cycle records only `unenrolled`. Release 1.2.0
+  therefore shipped without a valid benchmark. This entry is the first release since with one.
+
 ## [1.2.0] - 2026-07-28  (she can point the phone at something and be told what it says)
 
 ### Added

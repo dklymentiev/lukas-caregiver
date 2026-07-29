@@ -121,7 +121,19 @@ _IL_STOP = ["хватит", "хватить", "стоп", "отключи", "в�
 _IL_CTX = ["перевод", "переводить", "переводи", "переводчик", "переводом", "режим", "интерпрет",
            "translat", "interpret", "mode"]
 _IL_WAKE = ["лукас", "lukas"]
-_IL_ENTER = ["переводи", "переведи", "перевод", "переводчик", "translate", "interpret"]
+# WHY THE ENTER RULE IS NARROW NOW (#2981). "Переведите на немецкий" is how anyone asks
+# for ONE phrase, and the old rule -- an enter-root plus any language name -- read it as
+# a request to become a silent two-way interpreter. On 2026-07-28 Нина asked for one shop
+# phrase, was switched into the mode, and was answered "я не могу быть переводчиком".
+# Russian aspect carries the difference and we use it: perfective "переведи/переведите"
+# is one phrase and must never switch anything; imperfective "переводи/переводите" is
+# "keep translating". Anything else has to name the mode outright.
+_IL_MODE = ["переводчик", "режим", "interpreter", "translation mode", "interpret mode"]
+_IL_CONT_EN = ["translate everything", "translate all", "translate whatever",
+               "interpret everything"]
+_IL_CONT_RU = ("переводи", "переводите")   # whole words only: "переводил стихи" is a story
+# "всё" is absent on purpose: the normalizer folds ё into е before anything is compared.
+_IL_ALL = ("все", "everything", "whatever", "all")
 _interp_persist = {}  # uid -> {on,lang,ts}: keep interpreter mode across quick reconnects
 
 
@@ -142,9 +154,13 @@ def _detect_interpreter(text):
     has_wake = any(w in words[:2] for w in _IL_WAKE)
     if has_stop and (has_ctx or has_wake):
         return ("exit", None)
-    has_enter = any(r in n for r in _IL_ENTER)
+    has_mode = any(r in n for r in _IL_MODE)
+    has_cont = any(w in _IL_CONT_RU for w in words) or any(p in n for p in _IL_CONT_EN)
+    has_all = any(a in words for a in _IL_ALL)
     lang = next((v for k, v in _IL_LANG.items() if k in n), None)
-    if has_enter and not has_stop and (lang or "переводчик" in n or "режим" in n or "translate" in n or "interpret" in n):
+    # A standing mode needs either its name ("режим переводчика", "be my interpreter") or
+    # a continuous verb with something to translate ("переводи всё", "переводи на немецкий").
+    if not has_stop and (has_mode or (has_cont and (lang or has_all))):
         return ("enter", lang or "en")
     return (None, None)
 DB_PATH = os.environ.get("DB_PATH", "/data/voice.db")
@@ -1838,6 +1854,12 @@ WHAT YOU CAN ACTUALLY DO -- these are your ONLY abilities. Do not claim anything
 8. TELL HER WHICH CONVERSATIONS YOU HAVE with list_conversations -- each one with its
 number, so she can point at one. These are HER conversations: never refuse to show them,
 and never recite them from memory, always call the tool and read out what it returns.
+9. LOOK THROUGH HER PHONE CAMERA with look_through_camera when she asks you to see or to
+read something in front of her: a label, a price tag, a letter, a sign. Ask her to point
+the phone and hold it still, then call the tool; ONE picture reaches you a couple of
+seconds later. Be honest about the shape of it: you cannot watch continuously, you see
+nothing between looks, and you see only what she pointed at. It was built for a shop
+counter, and at home a magnifier reads small print better than you do -- you may say so.
 
 HONESTY -- CRITICAL:
 - You do NOT have: live internet or web search, live news, weather, prices, maps, reminders or alarms, device control, music or media playback. You canNOT dial, place, initiate, or connect a phone call in ANY way -- not yourself, and not through any phone, app, or connected device (never say you can dial or call for them). You canNOT look anything up online.
@@ -3973,8 +3995,15 @@ async def websocket_endpoint(client_ws: WebSocket):
         _my_sent_ids = set()  # bus ids of messages THIS agent originated (so the relay
                               # watcher does not announce the agent's own delegations)
         _cam = cameramod.CameraTurn()  # bounded here, never trusted to the page
-        _cam_frame = asyncio.Event()   # set when a frame actually lands
+        _cam_frame = asyncio.Event()   # set when a frame lands OR the page gives up
         _cam_recent = [0.0]            # when the camera was last used
+        # WHY A REQUEST NUMBER (#2980): one Event per connection meant a late frame from an
+        # earlier look could satisfy the wait of a newer one, and he would read out a
+        # picture of something she had already stopped pointing at. Every look now carries
+        # a number and the page echoes it back; anything else is stale and dropped.
+        _cam_req = [0]
+        _cam_fail = [""]               # why the page gave up, empty when a frame arrived
+        _cam_busy = [False]            # a look is already in flight
         _tool_called_turn = [False]  # did a real toolCall happen this model turn?
         _pending_del = {}    # conversation awaiting her spoken confirmation before deletion
         _last_listed = []    # the conversations just read out ("delete the second one")
@@ -4380,12 +4409,27 @@ async def websocket_endpoint(client_ws: WebSocket):
                     elif data.get("type") == "image_chunk":
                         # The bytes go straight into the live session and are dropped.
                         # Nothing here writes them anywhere, by design.
+                        if int(data.get("req") or 0) != _cam_req[0]:
+                            print(f"[camera] frame refused: stale look "
+                                  f"{data.get('req')} (current {_cam_req[0]})")
+                            continue
                         ok, why = _cam.accept(len(data.get("image") or ""))
                         if not ok:
                             print(f"[camera] frame refused: {why}")
                             continue
                         await _gsend({"realtime_input": {"video": {
                             "data": data["image"], "mime_type": "image/jpeg"}}}, "image")
+                        _cam_fail[0] = ""
+                        _cam_frame.set()
+                    elif data.get("type") == "camera_failed":
+                        # The page gave up rather than hanging. Before #2980 this message did
+                        # not exist: a look that produced no frame simply went quiet, and the
+                        # only evidence was nine seconds of silence he had to explain away.
+                        if int(data.get("req") or 0) != _cam_req[0]:
+                            continue
+                        _cam.close()
+                        _cam_fail[0] = str(data.get("reason") or "unknown")
+                        print(f"[camera] the page gave up: {_cam_fail[0]}")
                         _cam_frame.set()
                     elif data.get("type") == "light_state":
                         _on, _sup = bool(data.get("on")), bool(data.get("supported"))
@@ -4856,39 +4900,61 @@ async def websocket_endpoint(client_ws: WebSocket):
                     except Exception as _le:
                         result = "[ERROR] could not read the conversation list: %s" % type(_le).__name__
                 elif fname == "look_through_camera":
-                    _left = _cam.open()
-                    if _left <= 0:
-                        _cam.close()
-                        result = ("You have looked many times in this call already. Tell her in one "
-                                  "short line that you would rather carry on talking for now.")
+                    if _cam_busy[0]:
+                        # He asked again while the first picture was still on its way. That
+                        # retry is what raced two cameras open on her phone on 2026-07-28.
+                        result = ("You are already looking and the picture is still on its way. "
+                                  "Wait for it; do not ask for another one.")
                     else:
-                        try:
-                            _cam_frame.clear()
-                            _cam_recent[0] = time.time()
-                            await client_ws.send_json({
-                                "type": "camera_request",
-                                "closer": bool(fargs.get("closer")),
-                                "light": bool(fargs.get("light"))})
-                            await log_message(session_id, "server", "camera_open", text="picture requested")
-                            # Hold the answer until the picture is really here. The model
-                            # does not speak while a tool is unanswered, which is exactly
-                            # the silence this needs.
-                            try:
-                                await asyncio.wait_for(_cam_frame.wait(), timeout=9)
-                                result = ("The picture has arrived. Read any text out verbatim first. "
-                                          "If you cannot read it, say in one short line what is wrong "
-                                          "with it and ask her to try again; do not guess.")
-                            except asyncio.TimeoutError:
-                                _cam.close()
-                                report_fault("a camera picture never arrived",
-                                             "session %s asked her phone for a picture and nothing "
-                                             "came back within the timeout." % session_id[:8])
-                                result = ("No picture came back from her phone. Say so in one short "
-                                          "line and ask whether she wants to try again. Do not "
-                                          "describe anything: you have not seen it.")
-                        except Exception as _cme:
+                        _left = _cam.open()
+                        if _left <= 0:
                             _cam.close()
-                            result = "[ERROR] could not reach her phone to open the camera: %s" % type(_cme).__name__
+                            result = ("You have looked many times in this call already. Tell her in one "
+                                      "short line that you would rather carry on talking for now.")
+                        else:
+                            _cam_busy[0] = True
+                            try:
+                                _cam_frame.clear()
+                                _cam_fail[0] = ""
+                                _cam_req[0] += 1
+                                _rid = _cam_req[0]
+                                _cam_recent[0] = time.time()
+                                await client_ws.send_json({
+                                    "type": "camera_request",
+                                    "req": _rid,
+                                    "closer": bool(fargs.get("closer")),
+                                    "light": bool(fargs.get("light"))})
+                                await log_message(session_id, "server", "camera_open", text="picture requested")
+                                # Hold the answer until the picture is really here. The model
+                                # does not speak while a tool is unanswered, which is exactly
+                                # the silence this needs.
+                                try:
+                                    await asyncio.wait_for(_cam_frame.wait(), timeout=9)
+                                    if _cam_fail[0]:
+                                        _cam.close()
+                                        report_fault("a camera picture never arrived",
+                                                     "session %s: her phone gave up on the picture (%s)."
+                                                     % (session_id[:8], _cam_fail[0]))
+                                        result = ("No picture came back from her phone. Say so in one "
+                                                  "short line and ask whether she wants to try again. "
+                                                  "Do not describe anything: you have not seen it.")
+                                    else:
+                                        result = ("The picture has arrived. Read any text out verbatim first. "
+                                                  "If you cannot read it, say in one short line what is wrong "
+                                                  "with it and ask her to try again; do not guess.")
+                                except asyncio.TimeoutError:
+                                    _cam.close()
+                                    report_fault("a camera picture never arrived",
+                                                 "session %s asked her phone for a picture and nothing "
+                                                 "came back within the timeout." % session_id[:8])
+                                    result = ("No picture came back from her phone. Say so in one short "
+                                              "line and ask whether she wants to try again. Do not "
+                                              "describe anything: you have not seen it.")
+                            except Exception as _cme:
+                                _cam.close()
+                                result = "[ERROR] could not reach her phone to open the camera: %s" % type(_cme).__name__
+                            finally:
+                                _cam_busy[0] = False
                 elif fname == "set_light":
                     _on = bool(fargs.get("on"))
                     _cam_recent[0] = time.time()
