@@ -8,7 +8,9 @@ Versions are `MAJOR.MINOR.PATCH` with `-rcN` for release candidates. `voice/VERS
 1. **Fast gate.** `make criteria` — must be `0 phases crashed`, and no failure other than the three
    standing ones named in `docs/06-testing-strategy.md` (`A1-cp`, `C3a-voice`, `C5`: the missing
    session tag and the two deletion checks that depend on it). Current baseline is
-   `94 passed, 3 failed, 9 not automated`. A crashed phase fails the run; do not read past it.
+   `138 passed, 0 failed, 9 not automated` (1.2.1). The three failures named below as standing
+   -- `A1-cp`, `C3a-voice`, `C5` -- now pass; keep reading the number the suite prints rather than
+   this line. A crashed phase fails the run; do not read past it.
 
    Do not carry a number forward from this file into a published document without re-running.
    `81 passed, 0 failed` sat here through a release in which four of the probes the script invoked

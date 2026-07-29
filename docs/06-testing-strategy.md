@@ -64,7 +64,7 @@ control plane you name. Name one you are willing to lose.
 It is written to fail loudly. A crashed phase fails the run — that rule exists because a crashed
 phase was once silently skipped while the suite still reported green.
 
-Current state depends on the build you point it at, which is the reason the rule above exists. On an isolated stack built from this source: `94 passed, 3 failed, 9 not automated, 0 phases crashed`. Run on 2026-07-27 against an older deployed build, the same suite stops at `57 passed, 0 failed, 1 not automated, 7 phases crashed` and exits non-zero, because that build does not carry the modules the newer checks import. Take the number the suite prints on your own stack; do not carry one across from a document.
+Current state depends on the build you point it at, which is the reason the rule above exists. On an isolated stack built from this source: `138 passed, 0 failed, 9 not automated, 0 phases crashed` (1.2.1, 2026-07-29). Run on 2026-07-27 against an older deployed build, the same suite stops at `57 passed, 0 failed, 1 not automated, 7 phases crashed` and exits non-zero, because that build does not carry the modules the newer checks import. Take the number the suite prints on your own stack; do not carry one across from a document.
 
 The three failures are one defect and its consequences, and they are not a regression — they fail
 identically on the previous build on the same stack:

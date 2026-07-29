@@ -159,15 +159,20 @@ the number improves, a label in a document cannot.
 | What | How | Result on the reference run |
 |---|---|---|
 | Family alert | 26 labelled utterances, 12 alert / 14 quiet, negatives written before reading the detector | keyword list recall 0.250, precision 0.375 -> context judge recall 0.917, precision 1.000 |
-| Conversation quality | 41 scripted cycles played in as audio over degraded channels, judged afterward | 31 of 41 criteria met; 97 of 100 lines returned a transcript, 82 exact; latency p50 1.24 s, p95 1.99 s |
+| Conversation quality | 41 scripted cycles played in as audio over degraded channels, judged afterward | 28 of 41 criteria met; 96 of 99 lines returned a transcript, 72 exact; latency p50 1.18 s, p95 2.02 s (run `20260729-030024`) |
 | Language | recognition across six languages including a non-Latin script; eight everyday situations in each of four of them | CER 0.004-0.022 on the eight-line languages; reply in the caller's language 29 of 32 |
 | Medication confirmation | three classes, five repeats of one scenario each | precision / recall / F1 = 1.0 on 15 observations (an indication, not a rate) |
-| Reliability | criteria suite across both services | 94 passing, 3 failing, 9 not automated |
+| Reliability | criteria suite across both services | 138 passing, 0 failing, 9 not automated, 0 phases crashed |
 
-The three failures are real and named in [docs/06-testing-strategy.md](docs/06-testing-strategy.md):
-a typed fact is not mirrored with its session tag, and the two deletion checks that depend on that
-tag. They fail identically on the previous build, so they are a standing defect rather than a
-regression, and they are listed here rather than rounded away.
+The three failures that stood here for several releases -- a typed fact not mirrored with its
+session tag, and the two deletion checks that depend on that tag -- now pass: `A1-cp`, `C3a-voice`
+and `C5` all report PASS on the 1.2.1 gate run. The row above is what the suite printed, not a
+figure carried forward.
+
+The conversation-quality figure went down, from 31 of 41 on an earlier run to 28, and the shipped
+build it was compared against scored 27 on the same stimulus and the same judge (`20260729-033402`).
+A single run per side with a model as judge moves by a few either way; it is quoted here because it
+is what the run said, not because it flatters the release.
 
 Reproduce with `make bench` and `make criteria`. Numbers move between runs where a model is the
 judge; the harness stores every run locally so a figure can be re-derived without replaying the
@@ -202,7 +207,7 @@ lands well under one paid caregiver-hour.
 
 ## Status
 
-Version 1.1. Running in a real home since 30 March 2026 with one older adult, on her own phone,
+Version 1.2. Running in a real home since 30 March 2026 with one older adult, on her own phone,
 which she operates herself. This is a small deployment and the documentation says so wherever a
 number depends on it. The roadmap is in [docs/04-roadmap.md](docs/04-roadmap.md).
 
