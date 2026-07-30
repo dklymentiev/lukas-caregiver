@@ -102,6 +102,25 @@ function getUid() {
   if (!uid) { uid = crypto.randomUUID(); localStorage.setItem('lukas_uid', uid); }
   return uid;
 }
+
+// WHY: the device cookie is the only durable credential, and only an HTTP response can
+// set it, because it is httponly. The socket converts a legacy device server-side and
+// cannot set a cookie, so the device stayed unenrolled for good: every visit converted
+// again, and the day the conversion window closed she was locked out of her own phone.
+// This claims the cookie once per page load, before any socket, with nothing for her to
+// do. It is a no-op once she holds one: the endpoint sees the cookie and answers
+// "already enrolled" without changing anything. Remove it together with the rest of the
+// legacy path, once every trusted device carries a secret.
+(function claimDeviceCookie() {
+  try {
+    fetch("/api/device/migrate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ uid: getUid() })
+    }).catch(function () {});
+  } catch (e) {}
+})();
 var canvas = document.getElementById("c");
 var ctx = canvas.getContext("2d");
 var orb = document.getElementById("orb");
