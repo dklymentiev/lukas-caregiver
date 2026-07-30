@@ -73,6 +73,14 @@ SECRET_GRACE_MINUTES = int(os.environ.get("DEVICE_SECRET_GRACE_MINUTES", "15"))
 LEGACY_CUTOFF = os.environ.get("LEGACY_ENROLL_CUTOFF", "").strip()
 LEGACY_OPEN = bool(LEGACY_CUTOFF)
 
+# WHY loud: an empty LEGACY_ENROLL_CUTOFF is indistinguishable from a deliberate "closed",
+# and that silence cost a real user her phone. A container was recreated, the value was
+# gone from the file, every conversion answered "closed", and nothing anywhere said so.
+# State that is load-bearing has to announce itself.
+print("[enroll] legacy conversion window: %s" % (
+    ("OPEN until " + LEGACY_CUTOFF) if LEGACY_OPEN
+    else "CLOSED (LEGACY_ENROLL_CUTOFF is unset or empty)"), flush=True)
+
 TOKEN_BYTES = 32
 SECRET_BYTES = 32
 

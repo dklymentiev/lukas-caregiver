@@ -6,6 +6,32 @@ instead. Component-level history is in `voice/CHANGELOG.md` and `control-plane/C
 The format follows [Keep a Changelog](https://keepachangelog.com/). Versions are the voice
 service's; the control plane is versioned separately.
 
+## [1.2.2] - 2026-07-30
+
+A device could be trusted and still arrive unenrolled on every single visit, and on
+2026-07-29 that finally locked a real user out of her own phone for a day.
+
+Three faults were stacked. nginx sent the whole `/api` prefix to the control plane, so
+eight routes belonging to the voice service answered 404 from the outside -- including
+both ways a device can obtain its credential, the setup link and the legacy conversion.
+The socket therefore converted the device server-side on every visit, which looked like
+working software: eight conversions for one device inside forty minutes read as ordinary
+traffic. And the credential the socket minted was handed to the page in a `device_secret`
+message that nothing in the page had ever read, so it was dropped on the floor. When a
+container recreate left `LEGACY_ENROLL_CUTOFF` empty, the conversion answered "closed",
+the crutch went, and there was nothing underneath it.
+
+What happens now instead: the page claims a cookie on load, and any connection that
+verifies hands the credential back over HTTP where a normal response can store it. The
+device is enrolled once and stays enrolled.
+
+Also here: a probe that checks every browser-facing route through the public URL, which
+is the one place nothing looked at, and a startup line stating whether the conversion
+window is open, because an empty setting silently meaning "closed" is what hid this.
+
+The legacy conversion path itself is still in place and is removed in the next release,
+once every trusted device carries a secret.
+
 ## [1.2.1] - 2026-07-29
 
 Camera looks that failed now say so instead of going quiet, a single translation request no longer
