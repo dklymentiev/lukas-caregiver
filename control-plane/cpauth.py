@@ -75,7 +75,6 @@ ROUTE_CLASS = {
     # Enrollment. Same reasoning: the link IS the credential, and the browser opening it
     # has nothing else to present yet -- that is the entire point of enrolling.
     ("POST", "/api/devices/enroll"): PUBLIC,
-    ("POST", "/api/devices/migrate"): PUBLIC,
 
     # --- panel (caregiver session) --------------------------------------------
     ("GET", "/admin/api/me"): PANEL,

@@ -36,7 +36,7 @@ import registry   # noqa: E402
 CP = "http://127.0.0.1:8000"
 # The internal routes are the voice service's, and this probe is standing in for it.
 # Enrollment and migration are deliberately public -- the link is the credential --
-# so they are called without it, which is itself part of what DE9 and DE26 assert.
+# so they are called without it, which is itself part of what DE9 asserts.
 SVC = {"X-Lukas-Service": cpauth.SERVICE_TOKEN}
 DB = os.environ.get("CP_DB_PATH", "/data/cp.db")
 CAP = registry.MAX_TRUSTED_DEVICES
@@ -408,66 +408,6 @@ def main():
             and resolve_call(live["secret"]).json().get("found") is True,
             "a logout without the device's own credential signs nobody out")
 
-        # --- Migration ----------------------------------------------------------
-        # A pre-existing trusted device: a fingerprint row with no secret, exactly what
-        # the old scheme left behind.
-        legacy_fp = "legacy-" + uuid.uuid4().hex
-        con = db()
-        legacy_id = con.execute(
-            "INSERT INTO device (recipient_id, fingerprint, label, channel_type, status, "
-            "first_seen, last_seen) VALUES (?,?,?,?,?,?,?)",
-            (fam.rid, legacy_fp, "her phone", "browser", "trusted",
-             registry.now_iso(), registry.now_iso())).lastrowid
-        con.commit()
-        con.close()
-        m = httpx.post(CP + "/api/devices/migrate", json={"fingerprint": legacy_fp}, timeout=10)
-        mb = m.json() if m.status_code == 200 else {}
-        con = db()
-        # By the row we inserted, never by the id in the response: when the window is
-        # closed there IS no response body, and looking the row up by `mb["device_id"]`
-        # returned None and crashed the probe instead of failing a criterion.
-        mrow = con.execute("SELECT * FROM device WHERE id=?", (legacy_id,)).fetchone()
-        con.close()
-
-        # What DE26/DE27 assert depends on whether this deployment has opened the
-        # window. Closed is the default and the safer state, so it gets checked too
-        # rather than being a hole the suite is silent about.
-        if enroll.LEGACY_OPEN:
-            rec("DE26", m.status_code == 200 and mb.get("secret")
-                and resolve_call(mb["secret"]).json().get("found") is True
-                and mrow and mrow["status"] == "trusted",
-                "a legacy row converts to a server-issued secret in one connection")
-            m2 = httpx.post(CP + "/api/devices/migrate", json={"fingerprint": legacy_fp}, timeout=10)
-            rec("DE27", m2.status_code != 200 and mrow and (mrow["fingerprint"] or "") == "",
-                "the old fingerprint is cleared and no longer resolves to anything")
-        else:
-            rec("DE26", m.status_code != 200 and not mb.get("secret"),
-                "the conversion path is closed unless LEGACY_ENROLL_CUTOFF opens it "
-                "(status %s)" % m.status_code)
-            rec("DE27", bool(mrow) and (mrow["fingerprint"] or "") == legacy_fp
-                and not (mrow["secret_hash"] or ""),
-                "a closed window mints nothing: the legacy row is left exactly as it was")
-
-        # DE28 -- after the cutoff the path is closed for anything still unmigrated
-        legacy_fp2 = "legacy2-" + uuid.uuid4().hex
-        con = db()
-        con.execute("INSERT INTO device (recipient_id, fingerprint, label, channel_type, status, "
-                    "first_seen, last_seen) VALUES (?,?,?,?,?,?,?)",
-                    (fam.rid, legacy_fp2, "old tablet", "browser", "trusted",
-                     registry.now_iso(), registry.now_iso()))
-        con.commit()
-        con.close()
-        # Open the window explicitly, but with a cutoff that has already passed, so this
-        # tests the EXPIRY and not merely the closed-by-default state DE26 now covers.
-        _saved, _saved_open = enroll.LEGACY_CUTOFF, enroll.LEGACY_OPEN
-        enroll.LEGACY_CUTOFF = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-        enroll.LEGACY_OPEN = True
-        try:
-            res, err = enroll.migrate_legacy(legacy_fp2)
-        finally:
-            enroll.LEGACY_CUTOFF, enroll.LEGACY_OPEN = _saved, _saved_open
-        rec("DE28", res is None and err == "closed",
-            "past an explicitly opened cutoff a legacy fingerprint is refused (%s)" % err)
         skip("DE29", "the production recipient's own devices -- verified by her caregiver")
 
         # --- Regressions that must stay closed ----------------------------------

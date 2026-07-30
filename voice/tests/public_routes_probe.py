@@ -22,12 +22,9 @@ import urllib.request
 
 # (method, path, who owns it). A route that 404s is served by the wrong upstream.
 ROUTES = [
-    ("POST", "/api/device/migrate", "voice"),
-    ("POST", "/api/device/claim", "voice"),
     ("POST", "/api/enroll/redeem", "voice"),
     ("POST", "/api/register", "voice"),
     ("POST", "/api/update-profile", "voice"),
-    ("POST", "/api/devices/migrate", "control-plane"),
     ("POST", "/api/voice/resolve-device", "control-plane"),
     ("GET", "/", "voice"),
     ("GET", "/admin", "control-plane"),

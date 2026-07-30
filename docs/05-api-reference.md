@@ -33,7 +33,6 @@ that makes this safe. Interactive docs and the OpenAPI schema are not served.
 | `GET` | `/` | The one-button page. |
 | `GET` | `/debug` | Diagnostic page. Requires the admin token, and is not reachable under `/static`. |
 | `GET` | `/enroll/{token}` | Spend a one-time setup link: mints the device credential and sets it in an HttpOnly cookie. Every failure renders the same page. |
-| `POST` | `/api/device/migrate` | One-time conversion of a device trusted under the pre-credential scheme. |
 | `GET` | `/manifest.json`, `/sw.js` | PWA assets, so the page can be added to a home screen. |
 | `POST` | `/api/register` | Register a browser as a device for a recipient. |
 | `POST` | `/api/update-profile` | Update per-person settings (language, voice). |
@@ -79,7 +78,6 @@ operation.
 | Method | Route | Kind | Purpose |
 |---|---|---|---|
 | `POST` | `/api/devices/enroll` | public | Spend a setup link; returns the device credential once. |
-| `POST` | `/api/devices/migrate` | public | Convert a pre-credential device, once. |
 | `POST` | `/api/voice/resolve-device` | service | Who is on this device. Returns nothing for an unknown credential, and records nothing. |
 | `POST` | `/api/devices/rotate` | service | Issue a fresh credential; the previous one stays valid for a short grace window. |
 | `POST` | `/api/devices/logout` | service | Sign out, which destroys the credential. Requires the device's own. |

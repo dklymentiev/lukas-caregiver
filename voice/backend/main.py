@@ -2334,20 +2334,6 @@ async def cp_rotate_device(secret: str):
     return None
 
 
-async def cp_migrate_device(fingerprint: str):
-    """Convert a device that was trusted under the old client-chosen-identifier scheme.
-    Once, on its next visit, invisibly."""
-    try:
-        async with httpx.AsyncClient(timeout=5) as c:
-            r = await c.post(f"{CORE_API_URL}/api/devices/migrate",
-                             json={"fingerprint": fingerprint}, headers=_cp_headers())
-        if r.status_code == 200:
-            return r.json()
-    except Exception as e:
-        log_fault("device identity call failed", f"[device] migrate failed: {type(e).__name__}: {e}")
-    return None
-
-
 async def cp_logout_device(secret: str):
     try:
         async with httpx.AsyncClient(timeout=5) as c:
@@ -2966,56 +2952,6 @@ async def index(request: Request):
     return resp
 
 
-@app.post("/api/device/migrate")
-async def device_migrate(request: Request):
-    """One-time conversion for a device trusted under the old scheme.
-
-    The browser still holds the identifier it generated for itself back when that was
-    the credential. It presents it once, receives a real one, and the old value stops
-    being accepted for that device. Nothing to install and nothing to explain -- which
-    is the point, because she cannot be talked through a screen she cannot see.
-    """
-    if request.cookies.get(DEVICE_COOKIE):
-        return JSONResponse({"migrated": False, "reason": "already enrolled"})
-    b = await request.json()
-    fp = (b.get("uid") or "").strip()
-    res = await cp_migrate_device(fp) if fp else None
-    if not res or not res.get("secret"):
-        return JSONResponse({"migrated": False})
-    resp = JSONResponse({"migrated": True})
-    resp.set_cookie(DEVICE_COOKIE, res["secret"], **_device_cookie_kwargs(request))
-    print("[enroll] legacy device %s migrated" % res.get("device_id"))
-    return resp
-
-
-@app.post("/api/device/claim")
-async def device_claim(request: Request):
-    """Store a credential the socket just issued.
-
-    A WebSocket can mint a credential but has no response to attach a cookie to, so the
-    socket hands the secret to the page and the page hands it straight back here, where
-    an ordinary HTTP response can store it. Before this existed the socket sent
-    `device_secret`, nothing in the page read it, and the credential was minted and
-    dropped on the floor -- so the device arrived unenrolled on every single visit and
-    was locked out for good the day the conversion window closed.
-
-    The client's word is never taken for it: the secret is stored only after the control
-    plane confirms it resolves to somebody. A stranger posting a guess gets nothing.
-    """
-    b = await request.json()
-    secret = (b.get("secret") or "").strip()
-    if not secret:
-        return JSONResponse({"claimed": False}, status_code=400)
-    who = await cp_resolve_device(secret, source=_client_source(request))
-    if not who:
-        return JSONResponse({"claimed": False}, status_code=400)
-    resp = JSONResponse({"claimed": True})
-    resp.set_cookie(DEVICE_COOKIE, secret, **_device_cookie_kwargs(request))
-    print("[enroll] device claimed a credential over the socket")
-    return resp
-
-
-
 @app.get("/debug")
 async def debug_page(authorization: str = Header(default="")):
     await verify_admin(authorization)
@@ -3196,46 +3132,22 @@ async def websocket_endpoint(client_ws: WebSocket):
                 _rec_model_pref = _r0.get("model_pref")
                 print(f"[WS] device -> {_r0.get('name','')} (uid {uid[:8]})")
         elif REQUIRE_ENROLLMENT:
-            # Before refusing: this may be a device that was trusted under the old scheme
-            # and has simply never been converted, because the page that would do it is
-            # cached on her home screen. Convert it here, once, while the cutover window
-            # is open. Nothing new is trusted by this: the row has to be trusted already.
-            _legacy = await cp_migrate_device(uid) if uid else None
-            if _legacy and _legacy.get("secret"):
-                _p = _legacy.get("person") or {}
-                print(f"[WS] legacy device converted server-side for {_p.get('name','?')} "
-                      f"(uid {uid[:8]}), device {_legacy.get('device_id')}")
-                _verified_by_device = True
-                if _p.get("voice_uid"):
-                    uid = validate_uid(_p["voice_uid"])
-                user = await get_or_create_user(uid)
-                _rec_name = _p.get("name") or ""
-                _rec_lang = _p.get("language") or ""
-                _rec_voice_pref = _p.get("voice_pref")
-                _rec_model_pref = _p.get("model_pref")
-                try:
-                    # Hand the credential to the page so the next load carries it in a
-                    # cookie and this path is never needed again for this device.
-                    await client_ws.send_json({"type": "device_secret", "secret": _legacy["secret"]})
-                except Exception:
-                    pass
-            else:
-                # An unenrolled device is told, out loud, that its family has to set it up,
-                # and the socket closes. There is deliberately no path from here to becoming
-                # somebody: no phrase to try, no approval to request, no message to anyone.
-                # Any such path would be reachable by a stranger, and the person receiving
-                # that notification would be a stranger's target.
-                print("[WS] unenrolled device; refusing")
-                report_fault("a device was refused",
-                             "uid %s from %s was told this device is not set up. If this is the "
-                             "person this is built for, she cannot see the message and cannot "
-                             "report it." % (uid[:8] if uid else "?", _client_source(client_ws)))
-                try:
-                    await client_ws.send_json({"type": "unenrolled", "text": UNENROLLED_MESSAGE})
-                except Exception:
-                    pass
-                await client_ws.close()
-                return
+            # An unenrolled device is told, out loud, that its family has to set it up,
+            # and the socket closes. There is deliberately no path from here to becoming
+            # somebody: no phrase to try, no approval to request, no message to anyone.
+            # Any such path would be reachable by a stranger, and the person receiving
+            # that notification would be a stranger's target.
+            print("[WS] unenrolled device; refusing")
+            report_fault("a device was refused",
+                         "uid %s from %s was told this device is not set up. If this is the "
+                         "person this is built for, she cannot see the message and cannot "
+                         "report it." % (uid[:8] if uid else "?", _client_source(client_ws)))
+            try:
+                await client_ws.send_json({"type": "unenrolled", "text": UNENROLLED_MESSAGE})
+            except Exception:
+                pass
+            await client_ws.close()
+            return
         # One persona, named by configuration.
         #
         # This used to resolve a persona from the first DNS label, so a request to

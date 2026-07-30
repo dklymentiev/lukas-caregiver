@@ -103,24 +103,6 @@ function getUid() {
   return uid;
 }
 
-// WHY: the device cookie is the only durable credential, and only an HTTP response can
-// set it, because it is httponly. The socket converts a legacy device server-side and
-// cannot set a cookie, so the device stayed unenrolled for good: every visit converted
-// again, and the day the conversion window closed she was locked out of her own phone.
-// This claims the cookie once per page load, before any socket, with nothing for her to
-// do. It is a no-op once she holds one: the endpoint sees the cookie and answers
-// "already enrolled" without changing anything. Remove it together with the rest of the
-// legacy path, once every trusted device carries a secret.
-(function claimDeviceCookie() {
-  try {
-    fetch("/api/device/migrate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ uid: getUid() })
-    }).catch(function () {});
-  } catch (e) {}
-})();
 var canvas = document.getElementById("c");
 var ctx = canvas.getContext("2d");
 var orb = document.getElementById("orb");
@@ -328,50 +310,17 @@ function connect() {
         }
       } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("access granted (deterministic)");
-    } else if (msg.type === "device_secret") {
-      // WHY: the socket can mint a credential but cannot set a cookie, having no HTTP
-      // response to put one in. It hands the secret here; the page hands it straight
-      // back over HTTP, where a normal response stores it. Without this branch the
-      // message was sent and silently dropped, and the device stayed unenrolled for
-      // ever, re-converting on every visit until the conversion window closed on it.
-      try {
-        fetch("/api/device/claim", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ secret: msg.secret })
-        }).catch(function () {});
-      } catch (e) {}
     } else if (msg.type === "camera_light") {
       setCameraLight(!!msg.on);
     } else if (msg.type === "camera_request") {
       takeCameraBurst({ req: msg.req || 0, closer: !!msg.closer, light: !!msg.light });
     } else if (msg.type === "unenrolled") {
-      // Not a connection fault: this device has no credential yet. It may still be a
-      // device that was trusted under the old scheme, in which case the service will
-      // convert it in place. Try that ONCE, then reconnect; a device that is not on the
-      // list cannot become one by asking twice.
+      // Not a connection fault: this device holds no credential. There is deliberately
+      // no path from here to getting one -- a device that is not on the list cannot put
+      // itself on it by asking. Her family enrols it from the panel, and the link they
+      // send is the only way in.
       if (connectBeepTimer) { clearInterval(connectBeepTimer); connectBeepTimer = null; }
       intentionalClose = true;
-      if (!window.__triedMigrate) {
-        window.__triedMigrate = true;
-        statusEl.textContent = "setting up this device...";
-        fetch("/api/device/migrate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ uid: getUid() })
-        }).then(function (r) { return r.json(); }).then(function (j) {
-          if (j && j.migrated) {
-            if (typeof addDbgEvent === "function") addDbgEvent("device migrated, reconnecting");
-            intentionalClose = false;
-            setTimeout(function () { if (active) { connect(); } else { start(); } }, 300);
-          } else {
-            explainUnenrolled(msg);
-          }
-        }).catch(function () { explainUnenrolled(msg); });
-        return;
-      }
       explainUnenrolled(msg);
       return;
     } else if (msg.type === "__never__") {

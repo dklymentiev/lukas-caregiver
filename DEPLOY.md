@@ -81,7 +81,6 @@ Take the numbers the suite prints. Do not carry a count forward from a document.
 | Variable | Set it to | Why it matters |
 |---|---|---|
 | `ENV_LABEL` | `prod` | Hides the audition picker and turns off the on-screen debug log. It is substituted into the page at image build time, so it is a build argument, not a runtime one. |
-| `LEGACY_ENROLL_CUTOFF` | an ISO timestamp a day or two out, **only** for a deploy that changes the access model | Opens the one-time conversion of existing devices. Empty means closed. Leaving it open leaves an unauthenticated route that mints an identity. |
 | `LUKAS_CONSENT_VERSION` | bump it only if the disclosure wording changed | Everyone is asked again on their next call. Bumping it for no reason spends her patience. |
 | `GEMINI_MODEL` | the default brain | The caregiver's per-person `model_pref` wins over this. There is no model choice on her page, by design. |
 
@@ -148,7 +147,6 @@ back up.
 
 ## 8. Close up
 
-- Unset `LEGACY_ENROLL_CUTOFF` once her device has converted. The window is for an afternoon, not
   for a quarter.
 - Revoke devices that are trusted but unused: the cap is two, and a stale row can crowd out the
   device she actually holds.

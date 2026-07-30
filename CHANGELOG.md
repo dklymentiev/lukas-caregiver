@@ -6,6 +6,25 @@ instead. Component-level history is in `voice/CHANGELOG.md` and `control-plane/C
 The format follows [Keep a Changelog](https://keepachangelog.com/). Versions are the voice
 service's; the control plane is versioned separately.
 
+## [1.3.0] - 2026-07-30
+
+The conversion path for devices trusted under the old client-chosen-identifier scheme is
+gone, along with everything that existed to serve it: two HTTP routes, the server-side
+conversion inside the websocket, the `device_secret` message, the page-load claim, and
+the `LEGACY_ENROLL_CUTOFF` setting whose empty value silently meant "closed" and cost a
+real user a day of access.
+
+A device now gets its credential one way: a caregiver issues a setup link from the panel
+and it is opened once on the device. That is the whole story, which matters most for
+somebody cloning this repository: a fresh deployment never had a device under the old
+scheme, so every line above was dead weight it would have had to read, configure and
+trust. An unauthenticated route that mints an identity is not something to ship to people
+who have no use for it.
+
+If you are upgrading an installation that still has devices carrying a fingerprint rather
+than a secret, convert them before taking this release: they cannot convert afterwards
+and will need a fresh setup link each.
+
 ## [1.2.2] - 2026-07-30
 
 A device could be trusted and still arrive unenrolled on every single visit, and on

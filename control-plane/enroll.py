@@ -59,28 +59,6 @@ ENROLL_TTL_CHOICES = (24, 72, 168)
 # mid-response) would lock out a person who cannot read an error message.
 SECRET_GRACE_MINUTES = int(os.environ.get("DEVICE_SECRET_GRACE_MINUTES", "15"))
 
-# Existing devices carry a client-chosen fingerprint and no secret. They are allowed
-# to convert themselves exactly once, on their next connection, so nobody has to
-# reinstall anything. After this instant that path is closed and the remaining rows
-# are dead.
-#
-# EMPTY MEANS CLOSED. It used to mean open, which is the wrong way round for the one
-# unauthenticated route that mints a credential: `POST /api/devices/migrate` takes a
-# fingerprint and returns a working identity, and those fingerprints were handed out by
-# endpoints that asked for nothing. A deployment that never sets this -- every fresh
-# one -- was leaving that door open forever to save the few who need it open for an
-# afternoon. Set an ISO timestamp to open the window for the cutover; let it lapse.
-LEGACY_CUTOFF = os.environ.get("LEGACY_ENROLL_CUTOFF", "").strip()
-LEGACY_OPEN = bool(LEGACY_CUTOFF)
-
-# WHY loud: an empty LEGACY_ENROLL_CUTOFF is indistinguishable from a deliberate "closed",
-# and that silence cost a real user her phone. A container was recreated, the value was
-# gone from the file, every conversion answered "closed", and nothing anywhere said so.
-# State that is load-bearing has to announce itself.
-print("[enroll] legacy conversion window: %s" % (
-    ("OPEN until " + LEGACY_CUTOFF) if LEGACY_OPEN
-    else "CLOSED (LEGACY_ENROLL_CUTOFF is unset or empty)"), flush=True)
-
 TOKEN_BYTES = 32
 SECRET_BYTES = 32
 
@@ -291,47 +269,6 @@ def enroll(token, label="", channel_type="browser", country="", region=""):
     log_event("person:%s" % (p["voice_uid"] or p["id"]), "device_enrolled", str(did),
               {"enrolled_by": t["issued_by"], "label": (label or "")[:80]})
     return {"secret": secret, "device_id": did, "person": registry._recipient_min(p)}, None
-
-
-def migrate_legacy(fingerprint):
-    """One-time conversion of a pre-existing trusted device to a server-issued secret.
-
-    This is the whole migration story for people already using the product: the next
-    time the browser connects it presents the value it has always presented, receives
-    a real credential, and the old value stops being accepted for it. Nothing to
-    install, nothing to be told, nothing she has to do -- which matters because she
-    cannot see the screen to be walked through it.
-    """
-    fp = (fingerprint or "").strip()
-    if not fp:
-        return None, "invalid"
-    if not LEGACY_OPEN or _expired(LEGACY_CUTOFF):
-        return None, "closed"
-    with _db() as con:
-        # Also matches a row that was already converted in this window: the same phone
-        # coming back after a dropped connection must not be treated as a stranger.
-        d = con.execute("SELECT * FROM device WHERE fingerprint=? AND status='trusted'",
-                        (fp,)).fetchone()
-        if not d:
-            return None, "invalid"
-        p = con.execute("SELECT * FROM person WHERE id=? AND status='active'",
-                        (d["recipient_id"],)).fetchone()
-        if not p:
-            return None, "invalid"
-        secret = secrets.token_urlsafe(SECRET_BYTES)
-        # Clear the fingerprint as we go. Leaving it would keep a second, weaker way in
-        # for exactly as long as somebody forgot to clean it up.
-        # KEEP the fingerprint while the window is open. Clearing it is the right end
-        # state, and it is what closes the second, weaker door; but a page that cannot
-        # store the new credential (a cached home-screen app, for instance) would then
-        # be refused on its very next reconnect. The window itself is the bound: when it
-        # lapses, this row stops being convertible and the fingerprint is dead anyway.
-        con.execute("UPDATE device SET secret_hash=?, enrolled_at=?, "
-                    "last_seen=? WHERE id=?", (_hash(secret), now_iso(), now_iso(), d["id"]))
-        con.commit()
-    log_event("person:%s" % (p["voice_uid"] or p["id"]), "device_migrated", str(d["id"]),
-              {"from": "legacy fingerprint"})
-    return {"secret": secret, "device_id": d["id"], "person": registry._recipient_min(p)}, None
 
 
 # --- connecting ---------------------------------------------------------------
@@ -551,15 +488,6 @@ async def api_enroll(request: Request):
     b = await request.json()
     res, err = enroll(b.get("token"), b.get("label", ""), b.get("channel_type", "browser"),
                       b.get("country", ""), b.get("region", ""))
-    if err:
-        return JSONResponse({"error": err}, status_code=400)
-    return res
-
-
-@router.post("/api/devices/migrate")
-async def api_migrate(request: Request):
-    b = await request.json()
-    res, err = migrate_legacy(b.get("fingerprint"))
     if err:
         return JSONResponse({"error": err}, status_code=400)
     return res
