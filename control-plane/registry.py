@@ -659,14 +659,43 @@ def recent_turns(voice_uid, limit=40):
     return [dict(r) for r in reversed(rows)]
 
 
+# Domains reserved by RFC 2606 and RFC 6761 for documentation and testing. Nothing
+# routes to them, by design, so mailing one is a bounce generated on purpose. Test
+# harnesses use them for exactly that reason, and on 2026-07-30 fifty test families left in
+# the production registry turned the nightly digest into ninety-four bounces in an hour,
+# every one of them delivered to a real person because the sender address forwards to them.
+_UNDELIVERABLE_SUFFIXES = (".invalid", ".test", ".example", ".localhost",
+                           "@example.com", "@example.net", "@example.org")
+
+
+def deliverable(email):
+    """False for an address that cannot exist. Not a validity check: a plain guard against
+    writing to the domains that are reserved never to answer."""
+    e = (email or "").strip().lower()
+    if "@" not in e:
+        return False
+    return not any(e.endswith(s) for s in _UNDELIVERABLE_SUFFIXES)
+
+
 def digest_recipients(family_id):
-    """Emails of the family's caregivers (google email or their email channel)."""
+    """Emails of the family's caregivers (google email or their email channel).
+
+    Addresses in reserved test domains are dropped here rather than at each caller,
+    because this is the one function every digest, alert and callback path goes through.
+    """
     with _db() as con:
         rows = con.execute(
             "SELECT DISTINCT COALESCE(google_email, "
             "(SELECT address FROM person_channel c WHERE c.person_id=p.id AND c.channel_type='email' LIMIT 1)) em "
             "FROM person p WHERE family_id=? AND is_caregiver=1 AND status='active'", (family_id,)).fetchall()
-    return [r["em"] for r in rows if r["em"]]
+    out, dropped = [], []
+    for r in rows:
+        if not r["em"]:
+            continue
+        (out if deliverable(r["em"]) else dropped).append(r["em"])
+    if dropped:
+        print("[digest] %s: skipped undeliverable %s" % (family_id, ", ".join(dropped)))
+    return out
 
 
 def all_families():

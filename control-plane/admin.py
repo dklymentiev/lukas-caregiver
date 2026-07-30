@@ -191,6 +191,15 @@ async def panel_invite(family_id: str, request: Request):
 def _send_email(to, subject, body):
     if not SMTP["PASS"] or not to:
         return False
+    # Reserved domains (RFC 2606, RFC 6761) exist in order never to route. A message to one
+    # can only come back as a bounce, and the bounce goes to the envelope sender, which for
+    # this service forwards to a person's inbox. On 2026-07-30 that turned a night of test
+    # data into ninety-four messages in an hour. Refused here rather than at each caller:
+    # the digest was already filtering its recipient list and a message still got out,
+    # because not every one of the seven callers goes through that list.
+    if not registry.deliverable(to):
+        print(f"[admin] refused mail to a reserved test domain: {to}")
+        return False
     msg = EmailMessage()
     msg["From"] = SMTP["FROM"]
     msg["To"] = to
@@ -306,6 +315,16 @@ def send_all_digests():
     re-run (it just sends the current snapshot); logs a per-family count."""
     total = 0
     for fid in registry.all_families():
+        # A household with nobody in it has nothing to report. The digest for one used to go
+        # out anyway, carrying the line "No care recipients set up yet" to whoever was listed.
+        try:
+            persons = registry.family_detail(fid)["persons"]
+            if not any(p.get("is_care_recipient") and p.get("status") == "active" for p in persons):
+                print(f"[digest] {fid}: no active care recipient, skipped")
+                continue
+        except Exception as _fe:
+            print(f"[digest] {fid}: could not read the family ({type(_fe).__name__}), skipped")
+            continue
         r = _send_digest(fid)
         n = r.get("count", 0)
         total += n
