@@ -328,6 +328,20 @@ function connect() {
         }
       } catch (e) {}
       if (typeof addDbgEvent === "function") addDbgEvent("access granted (deterministic)");
+    } else if (msg.type === "device_secret") {
+      // WHY: the socket can mint a credential but cannot set a cookie, having no HTTP
+      // response to put one in. It hands the secret here; the page hands it straight
+      // back over HTTP, where a normal response stores it. Without this branch the
+      // message was sent and silently dropped, and the device stayed unenrolled for
+      // ever, re-converting on every visit until the conversion window closed on it.
+      try {
+        fetch("/api/device/claim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ secret: msg.secret })
+        }).catch(function () {});
+      } catch (e) {}
     } else if (msg.type === "camera_light") {
       setCameraLight(!!msg.on);
     } else if (msg.type === "camera_request") {

@@ -2988,6 +2988,33 @@ async def device_migrate(request: Request):
     return resp
 
 
+@app.post("/api/device/claim")
+async def device_claim(request: Request):
+    """Store a credential the socket just issued.
+
+    A WebSocket can mint a credential but has no response to attach a cookie to, so the
+    socket hands the secret to the page and the page hands it straight back here, where
+    an ordinary HTTP response can store it. Before this existed the socket sent
+    `device_secret`, nothing in the page read it, and the credential was minted and
+    dropped on the floor -- so the device arrived unenrolled on every single visit and
+    was locked out for good the day the conversion window closed.
+
+    The client's word is never taken for it: the secret is stored only after the control
+    plane confirms it resolves to somebody. A stranger posting a guess gets nothing.
+    """
+    b = await request.json()
+    secret = (b.get("secret") or "").strip()
+    if not secret:
+        return JSONResponse({"claimed": False}, status_code=400)
+    who = await cp_resolve_device(secret, source=_client_source(request))
+    if not who:
+        return JSONResponse({"claimed": False}, status_code=400)
+    resp = JSONResponse({"claimed": True})
+    resp.set_cookie(DEVICE_COOKIE, secret, **_device_cookie_kwargs(request))
+    print("[enroll] device claimed a credential over the socket")
+    return resp
+
+
 
 @app.get("/debug")
 async def debug_page(authorization: str = Header(default="")):
